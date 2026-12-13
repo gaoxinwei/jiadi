@@ -45,6 +45,7 @@
   // ---------------------------------------------------------------- 状态
   var S = {
     st: null,
+    loadError: false,
     view: 'overview',
     lastView: null,
     draft: null,
@@ -140,21 +141,37 @@
   }
 
   function load() {
-    try {
-      var raw = localStorage.getItem(LS_KEY);
-      if (raw) {
+    var raw = null;
+    try { raw = localStorage.getItem(LS_KEY); } catch (e) { return null; }
+    if (raw) {
+      try {
         var o = JSON.parse(raw);
-        if (o && Array.isArray(o.holdings)) return normalize(o);
+        if (!o || !Array.isArray(o.holdings)) throw new Error('bad-shape');
+        return normalize(o);
+      } catch (e) {
+        // 读不懂旧数据时，绝不能覆盖它：原样另存一份，并标记异常
+        try { localStorage.setItem(LS_KEY + '.backup.' + Date.now(), raw); } catch (_) {}
+        S.loadError = true;
+        return null;
       }
-      var old = localStorage.getItem(OLD_KEY);
-      if (old) {
-        var o2 = normalize(JSON.parse(old));
+    }
+    // 从 v1 迁移
+    var oldRaw = null;
+    try { oldRaw = localStorage.getItem(OLD_KEY); } catch (e) { return null; }
+    if (oldRaw) {
+      try {
+        var o2 = normalize(JSON.parse(oldRaw));
         localStorage.setItem(LS_KEY, JSON.stringify(o2));
         return o2;
+      } catch (e) {
+        try { localStorage.setItem(OLD_KEY + '.backup.' + Date.now(), oldRaw); } catch (_) {}
+        S.loadError = true;
+        return null;
       }
-    } catch (e) { console.warn('读取本地数据失败', e); }
+    }
     return null;
   }
+
   function save() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(S.st)); }
     catch (e) { toast('保存失败：手机存储空间可能已满'); }
@@ -1811,7 +1828,12 @@
     var st = load();
     if (!st && /(\?|&)demo=1/.test(location.search)) st = sampleState();
     S.st = st || seedState();
-    if (!st) save();
+    // 只有确认本地根本没有数据时才写入初始状态，避免覆盖读不出来的旧账本
+    if (!st && !S.loadError) {
+      var anyKey = false;
+      try { anyKey = !!(localStorage.getItem(LS_KEY) || localStorage.getItem(OLD_KEY)); } catch (e) {}
+      if (!anyKey) save();
+    }
     materializeRules();
     var vm = /[?&]view=(overview|record|assets|more|flows|log)/.exec(location.search);
     if (vm) S.view = vm[1];
@@ -1820,6 +1842,11 @@
     registerSW();
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(function () {});
+    }
+    if (S.loadError) {
+      setTimeout(function () {
+        alert('本地账本读取失败。原始数据没有被覆盖，已另存一份备份。\n\n请先不要录入新数据，把这条消息告诉开发者处理。');
+      }, 400);
     }
   }
 

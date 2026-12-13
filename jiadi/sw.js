@@ -1,6 +1,6 @@
 /* 家底 · 离线缓存
    策略：App 外壳 cache-first（版本号变了才更新），导航请求 network-first 兜底缓存。 */
-const CACHE = 'jiadi-v2.0.0';
+const CACHE = 'jiadi-v2.0.1';
 const SHELL = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const SHELL = [
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png'
 ];
 
