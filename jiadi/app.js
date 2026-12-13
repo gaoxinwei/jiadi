@@ -9,7 +9,7 @@
   var NAV = window.Nav;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '2.0.0';
+  var APP_VERSION = '2.0.2';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -703,7 +703,7 @@
         '<span class="dot" style="background:' + (g ? g.color : '#ccc') + '"></span>' +
         '<div class="item-main"><div class="item-name">' + esc(h.name) + '</div>' +
         '<div class="item-meta">' + (byGroup ? '' : '<span>' + esc(g ? g.name : '') + '</span>') +
-        (h.code ? '<span class="mono">' + esc(h.code) + '</span>' : '') +
+        (h.code ? '<span class="mono">' + esc(h.code) + '</span>' : (kindOf(h) !== 'cash' ? '<span class="tag warn">无代码</span>' : '')) +
         (h.ccy !== 'CNY' ? '<span>·</span><span>' + h.ccy + '</span>' : '') + '</div></div>' +
         '<div><div class="item-val">' + money(mv, h.ccy) + '</div>' +
         '<div class="item-sub ' + (gain == null ? '' : cls(gain)) + '">' + (gain == null ? '—' : moneySigned(gain)) + '</div></div>' +
@@ -734,6 +734,7 @@
     }
 
     var empty = !S.st.holdings.filter(function (h) { return !h.archived; }).length;
+    var noCode = S.st.holdings.filter(function (h) { return !h.archived && !h.code && kindOf(h) !== 'cash'; }).length;
 
     return '<div class="page">' +
       '<div class="top"><h1 class="page-title" style="margin:0">资产</h1>' +
@@ -745,6 +746,7 @@
         '<button class="chip-mini ' + (byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="group">按分组</button>' +
         '<button class="chip-mini ' + (!byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="account">按平台</button>' +
       '</div>' +
+      (noCode ? '<div class="card tight" data-act="code-sheet"><span>' + noCode + ' 只基金还没填代码，填了才能一键更新</span><b class="link">去填 ›</b></div>' : '') +
       (empty ? '<div class="card empty"><div class="empty-icon">＋</div><h3>还没有持仓</h3>' +
         '<p>可以一个个添加，也可以把基金列表粘贴进来批量建。</p>' +
         '<button class="primary" data-act="new-holding">添加持仓</button>' +
@@ -886,6 +888,7 @@
       }
     });
     var fundCount = S.st.holdings.filter(function (h) { return !h.archived && h.code && kindOf(h) !== 'cash'; }).length;
+    var noCodeCount = S.st.holdings.filter(function (h) { return !h.archived && !h.code && kindOf(h) !== 'cash'; }).length;
 
     var groups = '';
     S.st.accounts.forEach(function (acc) {
@@ -901,7 +904,7 @@
           return '<div class="erow"><div class="erow-main">' +
             '<div class="erow-name">' + esc(h.name) + '</div>' +
             '<div class="erow-meta"><span class="tag" style="background:' + g.color + '1f;color:' + g.color + '">' + esc(g.name) + '</span>' +
-            (h.code ? '<span class="mono">' + esc(h.code) + '</span>' : '') +
+            (h.code ? '<span class="mono">' + esc(h.code) + '</span>' : (kindOf(h) !== 'cash' ? '<span class="tag warn">无代码</span>' : '')) +
             (nav ? '<span class="navp">净值 ' + nav.nav.toFixed(4) + '</span>' : '') +
             (prev != null ? '<span class="erow-prev">上期 ' + fmtNum(prev) + '</span>' : '<span class="erow-prev">新建</span>') +
             '</div></div>' +
@@ -915,8 +918,11 @@
       : '';
 
     var refreshBtn = fundCount
-      ? '<button class="refresh-btn" data-act="refresh-nav"><span>' + (S.refreshing ? '更新中…' : '⟳ 按净值更新 ' + fundCount + ' 只基金') + '</span></button>'
-      : '';
+      ? '<button class="refresh-btn" data-act="refresh-nav"><span>' + (S.refreshing ? '更新中…' : '⟳ 按净值更新 ' + fundCount + ' 只基金') + '</span></button>' +
+        (noCodeCount ? '<button class="link-line" data-act="code-sheet">还有 ' + noCodeCount + ' 只没填代码 ›</button>' : '')
+      : (noCodeCount
+        ? '<button class="add-btn" style="margin:10px 16px 0;width:calc(100% - 32px)" data-act="code-sheet">给 ' + noCodeCount + ' 只基金填代码，解锁「一键更新」 ›</button>'
+        : '');
 
     var summary = '';
     if (d.refreshed) {
@@ -1289,6 +1295,43 @@
     );
   }
 
+  // 批量填基金代码
+  function codeSheet() {
+    var list = S.st.holdings.filter(function (h) { return !h.archived && kindOf(h) !== 'cash'; });
+    if (!list.length) { toast('没有需要填代码的基金'); return; }
+    var rows = list.map(function (h) {
+      var g = groupById(h.groupId);
+      return '<div class="code-row"><div class="code-main">' +
+        '<div class="code-name">' + esc(h.name) + '</div>' +
+        '<div class="code-meta">' + esc(g ? g.name : '') + (h.ccy !== 'CNY' ? ' · ' + h.ccy : '') +
+        (h.code ? '' : ' · <span class="warn">未填</span>') + '</div></div>' +
+        '<input type="text" inputmode="numeric" maxlength="6" data-code-for="' + h.id + '" value="' + esc(h.code || '') + '" placeholder="6 位代码">' +
+        '</div>';
+    }).join('');
+    openSheet(
+      '<h3>基金代码</h3>' +
+      '<p class="small muted" style="margin:-6px 0 12px">场外基金填 6 位代码，之后就能一键按净值更新。' +
+      '货币基金、现金、股票、银行理财不用填。</p>' +
+      '<div class="code-list">' + rows + '</div>' +
+      '<button class="primary" data-act="save-codes">保存</button>' +
+      '<p class="footnote">代码在基金 App 的持仓详情里能看到，比如 110022。</p>'
+    );
+  }
+
+  function saveCodes() {
+    var changed = 0, bad = 0;
+    document.querySelectorAll('input[data-code-for]').forEach(function (inp) {
+      var h = S.st.holdings.filter(function (x) { return x.id === inp.dataset.codeFor; })[0];
+      if (!h) return;
+      var v = inp.value.trim();
+      if (v && !/^\d{6}$/.test(v)) { bad++; return; }
+      if ((h.code || '') !== v) { h.code = v; changed++; }
+    });
+    if (changed) addLog('更新基金代码 ' + changed + ' 个');
+    save(); closeSheet(); render();
+    toast(bad ? '有 ' + bad + ' 个不是 6 位数字，已忽略' : (changed ? '已保存 ' + changed + ' 个代码' : '没有变化'));
+  }
+
   // 分组管理
   function groupsSheet() {
     var rows = S.st.groups.map(function (g) {
@@ -1528,6 +1571,8 @@
       }
       return;
     }
+    if (act === 'code-sheet') { codeSheet(); return; }
+    if (act === 'save-codes') { saveCodes(); return; }
     if (act === 'groups-sheet') { groupsSheet(); return; }
     if (act === 'edit-group') { editGroupSheet(el.dataset.id); return; }
     if (act === 'save-group') {
