@@ -403,3 +403,14 @@ details.help .body b { color: var(--ink); }
   .page { max-width: 1180px; }
   #tabbar .tabs { max-width: 1180px; }
 }
+
+/* 数量 × 价格 行 */
+.erow.unit { grid-template-columns: 1fr; }
+.erow-unitline { display: flex; align-items: center; gap: 6px; margin-top: 9px; }
+.erow-unitline input {
+  width: 82px; text-align: right; padding: 7px 8px; border: 1px solid var(--line);
+  border-radius: 9px; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.erow-unitline input:focus { outline: none; border-color: var(--brand); }
+.erow-unitline .ux { font-size: 11px; color: var(--muted); }
+.erow-unitline .ut { margin-left: auto; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
