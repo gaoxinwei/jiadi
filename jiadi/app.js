@@ -10,7 +10,7 @@
   var MK = window.Market;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '3.0.1';
+  var APP_VERSION = '3.0.2';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -1013,7 +1013,7 @@
         prices[h.id] = p || h.price || null;
       }
     });
-    S.draft = { date: target, values: values, units: units, prices: prices, navs: {}, divs: [], refreshed: null, editing: !!existing };
+    S.draft = { date: target, values: values, units: units, prices: prices, navs: {}, divs: [], refreshed: null, editing: !!existing, failed: [] };
     setView('entry');
   }
 
@@ -1050,7 +1050,11 @@
           var g = groupById(h.groupId);
           var t = typeOf(h);
           var prev = last && last.items[h.id] != null ? num(last.items[h.id]) : null;
+          var failReason = '';
+          (d.failed || []).forEach(function (x) { if (x.id === h.id) failReason = x.reason; });
           var meta = '<div class="erow-meta"><span class="tag" style="background:' + g.color + '1f;color:' + g.color + '">' + esc(g.name) + '</span>' +
+            (failReason ? '<span class="tag warn">未刷新：' + esc(failReason) + '</span>' : '') +
+            (hasUnitsType(h) && !(d.units[h.id] > 0 && d.prices[h.id] > 0) ? '<span class="tag warn">缺数量，沿用上期</span>' : '') +
             (h.code ? '<span class="mono">' + esc(h.code) + '</span>' : '') +
             (d.navs[h.id] ? '<span class="navp">净值 ' + d.navs[h.id].nav.toFixed(4) + '</span>' : '') +
             (prev != null ? '<span class="erow-prev">上期 ' + fmtNum(prev) + '</span>' : '<span class="erow-prev">新建</span>') +
@@ -1097,9 +1101,11 @@
     var summary = '';
     if (d.refreshed) {
       var r = d.refreshed;
+      var nf = (r.failed && r.failed.length) || 0;
       summary = '<div class="refresh-sum">已刷新 ' + r.updated + ' 只' +
-        (r.skipped ? '，' + r.skipped + ' 只没取到价格' : '') +
-        (r.dividend ? '，识别分红 ¥' + fmtNum(r.dividend) : '') + '</div>';
+        (nf ? '，' + nf + ' 只没刷新' : '') +
+        (r.dividend ? '，识别分红 ¥' + fmtNum(r.dividend) : '') +
+        (nf ? ' <button class="link" data-act="refresh-failed">看是哪几只 ›</button>' : '') + '</div>';
     }
 
     return '<div class="entry-wrap" style="padding-bottom:calc(92px + var(--safe-b))">' +
@@ -1127,21 +1133,27 @@
     return sortedSnapshots().filter(function (s) { return s.date < dateStr; }).pop() || null;
   }
 
+  function runLimit(jobs, limit) {
+    var i = 0, workers = [];
+    function worker() {
+      if (i >= jobs.length) return Promise.resolve();
+      var job = jobs[i++];
+      return Promise.resolve().then(job).catch(function () {}).then(worker);
+    }
+    for (var k = 0; k < Math.min(limit, jobs.length); k++) workers.push(worker());
+    return Promise.all(workers);
+  }
+
   function refreshNAV() {
     if (S.refreshing) return;
     var d = S.draft;
     var prev = prevSnapshotFor(d.date);
-    var byId = holdingsById();
     var funds = [], quoted = [], golds = [];
     S.st.holdings.filter(function (h) { return !h.archived; }).forEach(function (h) {
-      if (h.type === 'fund' || !h.type) { if (h.code) funds.push(h); }
+      if (typeOf(h) === 'fund') { if (h.code) funds.push(h); }
       else if (isQuoted(h)) { if (h.code && h.units) quoted.push(h); }
-      else if (h.type === 'gold') golds.push(h);
+      else if (typeOf(h) === 'gold') { if (h.units) golds.push(h); }
     });
-    if (!funds.length && !quoted.length && !golds.length) {
-      toast('还没有可刷新的持仓：基金要代码，股票/黄金要数量');
-      return;
-    }
 
     // 保留用户手填的数字
     document.querySelectorAll('input[data-hid]').forEach(function (inp) { S.draft.values[inp.dataset.hid] = num(inp.value); });
@@ -1150,65 +1162,97 @@
 
     S.refreshing = true;
     setView('entry');
-    var updated = 0, skipped = 0, divTotal = 0;
     var divs = d.divs || [];
-    var tasks = [];
+    var jobs = [];
+    var failed = [], updated = 0, divTotal = 0;
+
+    function fail(h, reason) { failed.push({ id: h.id, name: h.name, reason: reason }); }
+
+    // 结构上就刷不了的：缺代码 / 缺数量
+    S.st.holdings.filter(function (h) { return !h.archived; }).forEach(function (h) {
+      if (typeOf(h) === 'fund') { if (!h.code) fail(h, '没填基金代码'); }
+      else if (isQuoted(h)) {
+        if (!h.code) fail(h, '没填代码');
+        else if (!h.units) fail(h, '没填数量');
+      } else if (typeOf(h) === 'gold') {
+        if (!h.units) fail(h, '没填克数');
+      }
+    });
 
     funds.forEach(function (h) {
-      var prevMV = prev && prev.items[h.id] != null ? num(prev.items[h.id]) : (h.cost > 0 ? num(h.cost) : 0);
-      var prevDate = prev ? prev.date : (h.costDate || d.date);
-      var flows = S.st.flows.filter(function (f) {
-        return f.holdingId === h.id && f.date > prevDate && f.date <= d.date;
-      }).map(function (f) {
-        return { date: f.date, amount: (f.kind === 'in' ? 1 : -1) * num(f.amount) * rate(h.ccy) };
-      });
-      tasks.push(NAV.fetchHistory(h.code).then(function (series) {
-        var r = NAV.computeRefresh({
-          prevMV: prevMV, prevDate: prevDate, endDate: d.date, series: series,
-          flows: flows, dividend: h.dividend || 'cash'
+      jobs.push(function () {
+        var prevMV = prev && prev.items[h.id] != null ? num(prev.items[h.id]) : (h.cost > 0 ? num(h.cost) : 0);
+        var prevDate = prev ? prev.date : (h.costDate || d.date);
+        var flows = S.st.flows.filter(function (f) {
+          return f.holdingId === h.id && f.date > prevDate && f.date <= d.date;
+        }).map(function (f) {
+          return { date: f.date, amount: (f.kind === 'in' ? 1 : -1) * num(f.amount) * rate(h.ccy) };
         });
-        if (!r || r.stale) { skipped++; return; }
-        if (r.money) { skipped++; return; }
-        updated++;
-        d.values[h.id] = r.mv;
-        d.navs[h.id] = { nav: r.nav, date: r.navDate, units: r.units };
-        var inp = document.querySelector('input[data-hid="' + h.id + '"]');
-        if (inp) { inp.value = String(r.mv); inp.classList.add('touched'); }
-        if (r.cashDividend > 0) {
-          divTotal += r.cashDividend;
-          divs.push({ holdingId: h.id, amount: r.cashDividend, date: d.date });
-        }
-      }).catch(function () { skipped++; }));
+        return NAV.fetchHistory(h.code).then(function (series) {
+          var r = NAV.computeRefresh({
+            prevMV: prevMV, prevDate: prevDate, endDate: d.date, series: series,
+            flows: flows, dividend: h.dividend || 'cash'
+          });
+          if (!r) { fail(h, '净值没更新到这一天'); return; }
+          if (r.stale) { fail(h, '净值只到 ' + r.navDate); return; }
+          if (r.money) { fail(h, '货币基金不走净值'); return; }
+          updated++;
+          d.values[h.id] = r.mv;
+          d.navs[h.id] = { nav: r.nav, date: r.navDate, units: r.units };
+          var inp = document.querySelector('input[data-hid="' + h.id + '"]');
+          if (inp) { inp.value = String(r.mv); inp.classList.add('touched'); }
+          if (r.cashDividend > 0) {
+            divTotal += r.cashDividend;
+            divs.push({ holdingId: h.id, amount: r.cashDividend, date: d.date });
+          }
+        }).catch(function () { fail(h, '取不到净值'); });
+      });
     });
 
     quoted.forEach(function (h) {
-      tasks.push(MK.closePrice(typeOf(h), h.code, d.date).then(function (r) {
-        updated++;
-        d.prices[h.id] = r.price;
-        var inp = document.querySelector('input[data-price="' + h.id + '"]');
-        if (inp) { inp.value = String(r.price); inp.classList.add('touched'); }
-      }).catch(function () { skipped++; }));
+      jobs.push(function () {
+        return MK.closePrice(typeOf(h), h.code, d.date).then(function (r) {
+          updated++;
+          d.prices[h.id] = r.price;
+          var inp = document.querySelector('input[data-price="' + h.id + '"]');
+          if (inp) { inp.value = String(r.price); inp.classList.add('touched'); }
+        }).catch(function () { fail(h, '取不到行情'); });
+      });
     });
 
     if (golds.length) {
-      tasks.push(MK.goldPrice(null, num(S.st.settings.fx.USD)).then(function (g) {
-        golds.forEach(function (h) {
-          updated++;
-          d.prices[h.id] = g.cnyPerGram;
-          var inp = document.querySelector('input[data-price="' + h.id + '"]');
-          if (inp) { inp.value = String(g.cnyPerGram); inp.classList.add('touched'); }
+      jobs.push(function () {
+        return MK.goldPrice(null, num(S.st.settings.fx.USD)).then(function (g) {
+          golds.forEach(function (h) {
+            updated++;
+            d.prices[h.id] = g.cnyPerGram;
+            var inp = document.querySelector('input[data-price="' + h.id + '"]');
+            if (inp) { inp.value = String(g.cnyPerGram); inp.classList.add('touched'); }
+          });
+        }).catch(function () {
+          golds.forEach(function (h) { fail(h, '取不到金价'); });
         });
-      }).catch(function () { skipped += golds.length; }));
+      });
     }
 
-    Promise.all(tasks).then(function () {
+    if (!jobs.length) {
+      S.refreshing = false;
+      S.draft.failed = failed;
+      S.draft.refreshed = { updated: 0, failed: failed, dividend: 0 };
+      setView('entry');
+      toast(failed.length ? ('没有可刷新的：' + failed.length + ' 只缺代码或数量') : '没有需要刷新的持仓');
+      return;
+    }
+
+    runLimit(jobs, 4).then(function () {
       S.refreshing = false;
       S.draft.divs = divs;
-      S.draft.refreshed = { updated: updated, skipped: skipped, dividend: divTotal };
+      S.draft.failed = failed;
+      S.draft.refreshed = { updated: updated, failed: failed, dividend: divTotal };
       render();
       updateEntrySum();
-      addLog('刷新市值 ' + d.date + '：' + updated + ' 只' + (skipped ? '，失败 ' + skipped : ''));
-      toast('已刷新 ' + updated + ' 只' + (skipped ? '，' + skipped + ' 只没取到价格' : ''));
+      addLog('刷新市值 ' + d.date + '：' + updated + ' 只' + (failed.length ? '，未刷新 ' + failed.length : ''));
+      toast('已刷新 ' + updated + ' 只' + (failed.length ? '，' + failed.length + ' 只没刷新，点下方查看' : ''));
     });
   }
 
@@ -1218,7 +1262,9 @@
       var pEl = document.querySelector('input[data-price="' + h.id + '"]');
       var u = uEl ? num(uEl.value) : 0;
       var p = pEl ? num(pEl.value) : 0;
-      return u * p * rate(h.ccy);
+      if (u > 0 && p > 0) return u * p * rate(h.ccy);
+      // 缺数量/价格时沿用上期市值，和保存逻辑保持一致
+      return (S.draft && S.draft.values[h.id]) || 0;
     }
     var inp = document.querySelector('input[data-hid="' + h.id + '"]');
     return inp ? num(inp.value) * rate(inp.dataset.ccy) : 0;
@@ -1280,7 +1326,7 @@
         var u = uEl ? num(uEl.value) : 0;
         var p = pEl ? num(pEl.value) : 0;
         if (u > 0 && p > 0) {
-          items[h.id] = Math.round(u * p * rate(h.ccy) * 100) / 100;
+          items[h.id] = Math.round(u * p * 100) / 100;
           prices[h.id] = { price: p, at: date };
           h.units = u; h.price = p; h.priceAt = date;
         } else {
@@ -1691,6 +1737,20 @@
     }).join('');
   }
 
+  function failedSheet() {
+    var failed = (S.draft && S.draft.failed) || [];
+    if (!failed.length) { toast('这次都刷新成功了'); return; }
+    openSheet(
+      '<h3>没刷新的 ' + failed.length + ' 只</h3>' +
+      '<p class="small muted" style="margin:-6px 0 12px">按原因列出。补上代码 / 数量，或隔天再刷新。</p>' +
+      '<div class="list">' + failed.map(function (f) {
+        return '<div class="item"><div class="item-main">' +
+          '<div class="item-name">' + esc(f.name) + '</div>' +
+          '<div class="item-meta">' + esc(f.reason) + '</div></div></div>';
+      }).join('') + '</div>'
+    );
+  }
+
   // 批量填基金代码
   function codeSheet() {
     var list = S.st.holdings.filter(function (h) { return !h.archived && hasCodeType(h); });
@@ -1896,6 +1956,7 @@
     }
     if (act === 'save-entry') { saveEntry(); return; }
     if (act === 'refresh-nav') { refreshNAV(); return; }
+    if (act === 'refresh-failed') { failedSheet(); return; }
     if (act === 'edit-snapshot') {
       if (S.st.snapshots.some(function (s) { return s.date === el.dataset.date; })) startEntry(el.dataset.date);
       return;

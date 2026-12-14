@@ -108,6 +108,7 @@
 
   function fetchText(url, fetchImpl) {
     var f = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!f) return Promise.reject(new Error('no-fetch'));
     var t = timeout(6000);
     return f(url, { signal: t.signal, cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -121,6 +122,7 @@
 
   function fetchJson(url, fetchImpl) {
     var f = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!f) return Promise.reject(new Error('no-fetch'));
     var t = timeout(6000);
     return f(url, { signal: t.signal, cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
