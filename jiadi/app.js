@@ -9,7 +9,7 @@
   var NAV = window.Nav;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '2.0.2';
+  var APP_VERSION = '2.1.0';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -579,7 +579,7 @@
         '<span class="item-chev">›</span></div>';
     }).join('');
 
-    return '<div class="page">' + head +
+    return '<div class="page grid">' + head +
       '<section class="hero">' +
         '<div class="hero-label">总资产 · 折人民币</div>' +
         '<div class="hero-value"><span class="cur">¥</span>' + fmtNum(a.total) + '</div>' +
@@ -604,7 +604,7 @@
         '<div class="trend-list">' + trendRows + '</div>' +
       '</section>' +
 
-      '<section class="card"><div class="card-head"><h2>按平台</h2>' +
+      '<section class="card span2"><div class="card-head"><h2>按平台</h2>' +
         '<button class="link" data-act="goto" data-view="assets">明细</button></div>' +
         '<div class="list">' + accounts + '</div></section>' +
       '<p class="footnote">数据只在这台手机上 · 每季度记得导出备份</p>' +
@@ -656,9 +656,9 @@
 
     var fundCount = S.st.holdings.filter(function (h) { return !h.archived && h.code; }).length;
 
-    return '<div class="page">' +
+    return '<div class="page grid">' +
       '<h1 class="page-title">记账<small>三个月一次，只改有变动的数字</small></h1>' +
-      '<div class="card">' +
+      '<div class="card span2">' +
         '<div class="card-head"><h2>' + qu + ' 这期</h2><span class="small faint">' + due + '</span></div>' +
         '<p class="small muted" style="margin:0 0 14px">' +
           (fundCount ? '已关联 ' + fundCount + ' 只基金，可以在录入页一键按净值更新。' : '给基金填上代码，录入页就能按净值自动算市值。') +
@@ -682,7 +682,7 @@
         '<p class="small muted" style="margin:0 0 12px">大额转入、卖出取现、追加投资都记在这里；分红会自动记。</p>' +
         '<button class="ghost" data-act="new-flow" style="width:100%">＋ 记一笔资金变动</button>' +
       '</div>' +
-      '<div class="card"><div class="card-head"><h2>历史记录</h2><span class="small faint">' + snaps.length + ' 期</span></div>' +
+      '<div class="card span2"><div class="card-head"><h2>历史记录</h2><span class="small faint">' + snaps.length + ' 期</span></div>' +
         (snaps.length ? '<div class="list">' + histRows + '</div>' : '<p class="small muted">还没有记录。</p>') +
       '</div>' +
       '</div>';
@@ -736,7 +736,7 @@
     var empty = !S.st.holdings.filter(function (h) { return !h.archived; }).length;
     var noCode = S.st.holdings.filter(function (h) { return !h.archived && !h.code && kindOf(h) !== 'cash'; }).length;
 
-    return '<div class="page">' +
+    return '<div class="page grid">' +
       '<div class="top"><h1 class="page-title" style="margin:0">资产</h1>' +
         '<div class="top-actions">' +
           '<button class="top-add" data-act="import-sheet">导入</button>' +
@@ -746,7 +746,7 @@
         '<button class="chip-mini ' + (byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="group">按分组</button>' +
         '<button class="chip-mini ' + (!byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="account">按平台</button>' +
       '</div>' +
-      (noCode ? '<div class="card tight" data-act="code-sheet"><span>' + noCode + ' 只基金还没填代码，填了才能一键更新</span><b class="link">去填 ›</b></div>' : '') +
+      (noCode ? '<div class="card tight span2" data-act="code-sheet"><span>' + noCode + ' 只基金还没填代码，填了才能一键更新</span><b class="link">去填 ›</b></div>' : '') +
       (empty ? '<div class="card empty"><div class="empty-icon">＋</div><h3>还没有持仓</h3>' +
         '<p>可以一个个添加，也可以把基金列表粘贴进来批量建。</p>' +
         '<button class="primary" data-act="new-holding">添加持仓</button>' +
@@ -776,7 +776,7 @@
         '<span class="item-chev">›</span></div>';
     }).join('');
 
-    return '<div class="page">' +
+    return '<div class="page grid">' +
       '<div class="top"><h1 class="page-title" style="margin:0">资金流水</h1>' +
         '<button class="icon-btn" data-act="new-flow">＋</button></div>' +
       '<p class="small muted" style="margin:-6px 0 14px">累计投入 ¥' + fmtNum(inflow) + '　累计取出 ¥' + fmtNum(outflow) + '</p>' +
@@ -793,7 +793,7 @@
       return '<div class="item"><div class="item-main"><div class="item-name" style="font-weight:500">' + esc(l.text) + '</div>' +
         '<div class="item-meta">' + ts + '</div></div></div>';
     }).join('');
-    return '<div class="page">' +
+    return '<div class="page grid">' +
       '<div class="top"><button class="link" data-act="goto" data-view="more">‹ 返回</button></div>' +
       '<h1 class="page-title">更新记录<small>最近 120 条操作</small></h1>' +
       '<div class="card">' + (rows || '<p class="small muted">还没有操作记录</p>') + '</div>' +
@@ -805,9 +805,9 @@
     var fx = S.st.settings.fx;
     var backup = S.st.settings.lastBackup;
     var backupTxt = backup ? new Date(backup).toLocaleDateString('zh-CN') : '从未备份';
-    return '<div class="page">' +
+    return '<div class="page grid">' +
       '<h1 class="page-title">更多<small>设置与备份</small></h1>' +
-      '<section class="card"><div class="card-head"><h2>分组</h2>' +
+      '<section class="card span2"><div class="card-head"><h2>分组</h2>' +
         '<button class="link" data-act="groups-sheet">管理</button></div>' +
         '<div class="chips">' + S.st.groups.map(function (g) {
           var n = S.st.holdings.filter(function (h) { return !h.archived && h.groupId === g.id; }).length;
@@ -826,7 +826,7 @@
         '<div style="height:10px"></div>' +
         '<button class="ghost" style="width:100%" data-act="goto" data-view="log">查看更新记录 ›</button>' +
       '</section>' +
-      '<section class="card"><h2>收益口径</h2>' +
+      '<section class="card span2"><h2>收益口径</h2>' +
         '<details class="help" open><summary>三个数字分别是什么意思</summary><div class="body">' +
           '<p><b>本期收益</b>：资产这期涨了多少，已扣掉期间投入和取出。</p>' +
           '<p><b>累计年化（XIRR）</b>：把钱进钱出的时间都算进去，折成一年赚多少。定投看这个。</p>' +
@@ -847,7 +847,7 @@
           '<p>场内 ETF、股票的价格和净值会有微小差异，建议直接填市值。</p>' +
         '</div></details>' +
       '</section>' +
-      '<section class="card"><div class="card-head"><h2>数据</h2></div>' +
+      '<section class="card span2"><div class="card-head"><h2>数据</h2></div>' +
         '<div class="btn-row"><button class="ghost" data-act="sample">载入示例数据</button>' +
         '<button class="ghost danger" data-act="reset">清空全部</button></div>' +
       '</section>' +
@@ -933,7 +933,7 @@
         (r.dividend ? '，识别分红 ¥' + fmtNum(r.dividend) : '') + '</div>';
     }
 
-    return '<div style="padding-bottom:calc(92px + var(--safe-b))">' +
+    return '<div class="entry-wrap" style="padding-bottom:calc(92px + var(--safe-b))">' +
       '<div class="entry-nav"><button class="act muted" data-act="cancel-entry">取消</button>' +
         '<div class="title">' + d.date + '</div>' +
         '<button class="act" data-act="save-entry">保存</button></div>' +
@@ -1377,7 +1377,7 @@
     openSheet(
       '<h3>批量导入</h3>' +
       '<p class="small muted" style="margin:-6px 0 10px">每行一个持仓：<b>名称 金额</b> 或 <b>名称 份额 净值</b>。<br>' +
-        '可以先把截图发到相册，长按图片里的文字复制过来。</p>' +
+        '同名基金在不同平台会分别建仓，不会互相覆盖。</p>' +
       '<div class="field"><textarea id="im-text" rows="7" placeholder="沪深300指数增强A 52000&#10;易方达蓝筹精选 30000&#10;纳斯达克100 1200 4.52"></textarea></div>' +
       '<div class="grid3">' +
         '<div class="field"><label>平台</label><select id="im-account">' + accOpts + '</select></div>' +
@@ -1419,13 +1419,19 @@
     var date = document.getElementById('im-date').value || todayISO();
     var exist = S.st.snapshots.filter(function (s) { return s.date === date; })[0];
     if (!exist) {
-      exist = { id: uid(), date: date, items: {}, nav: {}, createdAt: nowISO() };
+      // 新建快照时先继承上一期的数值，否则其它持仓会在这一期“消失”
+      var prev = sortedSnapshots().filter(function (x) { return x.date < date; }).pop();
+      var carry = {};
+      if (prev) Object.keys(prev.items).forEach(function (k) { carry[k] = prev.items[k]; });
+      exist = { id: uid(), date: date, items: carry, nav: prev ? Object.assign({}, prev.nav) : {}, createdAt: nowISO() };
       S.st.snapshots.push(exist);
     }
     var added = 0, updated = 0;
     rows.forEach(function (r) {
+      // 只在同一个平台内匹配：两个平台持有同一只基金时，各自独立建仓
       var h = S.st.holdings.filter(function (x) {
-        return !x.archived && (x.name === r.name || (x.code && x.code === r.name));
+        return !x.archived && x.accountId === accountId &&
+          (x.name === r.name || (x.code && x.code === r.name));
       })[0];
       if (!h) {
         h = { id: uid(), name: r.name, code: '', accountId: accountId, groupId: groupId, ccy: 'CNY', cost: 0, costDate: date, dividend: 'cash', archived: false, createdAt: nowISO() };
