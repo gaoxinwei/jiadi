@@ -1,6 +1,6 @@
 /* 家底 · 离线缓存
    策略：App 外壳 cache-first（版本号变了才更新），导航请求 network-first 兜底缓存。 */
-const CACHE = 'jiadi-v2.2.0';
+const CACHE = 'jiadi-v2.3.0';
 const SHELL = [
   './',
   './index.html',

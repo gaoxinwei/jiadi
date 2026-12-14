@@ -9,7 +9,7 @@
   var NAV = window.Nav;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '2.2.0';
+  var APP_VERSION = '2.3.0';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -418,36 +418,64 @@
     return res;
   }
 
+  function ruleLabel(r) {
+    if (r.freq === 'weekly') return '每周 · 周' + ['日', '一', '二', '三', '四', '五', '六'][num(r.day) % 7];
+    if (r.freq === 'biweekly') return '每两周 · 周' + ['日', '一', '二', '三', '四', '五', '六'][num(r.day) % 7];
+    return '每月 ' + r.day + ' 日';
+  }
+
   // ---------------------------------------------------------------- 定投流水
   function materializeRules() {
     var st = S.st, today = todayISO(), changed = false;
     var existing = {};
     st.flows.forEach(function (f) { if (f.auto) existing[f.id] = 1; });
     (st.skipped || []).forEach(function (id) { existing[id] = 1; });
+
+    function push(rule, dateStr, id) {
+      if (existing[id]) return;
+      st.flows.push({
+        id: id, date: dateStr, holdingId: rule.holdingId, amount: num(rule.amount),
+        kind: 'in', note: rule.note || '定投', auto: true, ruleId: rule.id
+      });
+      existing[id] = 1;
+      changed = true;
+    }
+
     (st.rules || []).forEach(function (r) {
       if (!r || r.active === false || !(num(r.amount) > 0) || !r.holdingId) return;
       var start = r.start || today;
       var end = r.end || today;
       if (end > today) end = today;
-      var d = new Date(start + 'T00:00:00');
-      var guard = 0;
-      while (d <= new Date(end + 'T00:00:00') && guard++ < 600) {
-        var y = d.getFullYear(), m = d.getMonth();
-        var lastDay = new Date(y, m + 1, 0).getDate();
-        var day = Math.min(Math.max(1, num(r.day) || 1), lastDay);
-        var dateStr = y + '-' + pad(m + 1) + '-' + pad(day);
-        if (dateStr >= start && dateStr <= today) {
-          var id = 'auto:' + r.id + ':' + y + '-' + pad(m + 1);
-          if (!existing[id]) {
-            st.flows.push({
-              id: id, date: dateStr, holdingId: r.holdingId, amount: num(r.amount),
-              kind: 'in', note: r.note || '定投', auto: true, ruleId: r.id
-            });
-            existing[id] = 1;
-            changed = true;
-          }
+      var endD = new Date(today + 'T00:00:00');
+
+      // 每周 / 每两周：从起始日对齐到目标星期，再按 7 / 14 天步进
+      if (r.freq === 'weekly' || r.freq === 'biweekly') {
+        var step = r.freq === 'weekly' ? 7 : 14;
+        var target = num(r.day) % 7; // 0=周日
+        var d = new Date(start + 'T00:00:00');
+        var guard = 0;
+        while (d.getDay() !== target && guard++ < 7) d.setDate(d.getDate() + 1);
+        guard = 0;
+        while (d <= endD && guard++ < 2000) {
+          var ds = ymd(d);
+          if (ds >= start && ds <= today) push(r, ds, 'auto:' + r.id + ':' + ds);
+          d.setDate(d.getDate() + step);
         }
-        d = new Date(y, m + 1, 1);
+        return;
+      }
+
+      // 每月
+      var m = new Date(start + 'T00:00:00');
+      var guardM = 0;
+      while (m <= endD && guardM++ < 600) {
+        var y = m.getFullYear(), mo = m.getMonth();
+        var lastDay = new Date(y, mo + 1, 0).getDate();
+        var day = Math.min(Math.max(1, num(r.day) || 1), lastDay);
+        var dateStr = y + '-' + pad(mo + 1) + '-' + pad(day);
+        if (dateStr >= start && dateStr <= today) {
+          push(r, dateStr, 'auto:' + r.id + ':' + y + '-' + pad(mo + 1));
+        }
+        m = new Date(y, mo + 1, 1);
       }
     });
     if (changed) save();
@@ -666,14 +694,15 @@
     var rules = (S.st.rules || []).filter(function (r) { return r.active !== false && num(r.amount) > 0; });
     var monthly = sum(rules, function (r) {
       var h = S.st.holdings.filter(function (x) { return x.id === r.holdingId; })[0];
-      return num(r.amount) * rate(h ? h.ccy : 'CNY');
+      var perMonth = r.freq === 'weekly' ? 4.33 : r.freq === 'biweekly' ? 2.17 : 1;
+      return num(r.amount) * perMonth * rate(h ? h.ccy : 'CNY');
     });
     var ruleRows = rules.map(function (r) {
       var h = S.st.holdings.filter(function (x) { return x.id === r.holdingId; })[0];
       if (!h) return '';
       return '<div class="item" data-act="edit-holding" data-id="' + h.id + '">' +
         '<div class="item-main"><div class="item-name">' + esc(h.name) + '</div>' +
-        '<div class="item-meta">每月 ' + r.day + ' 日 · 自动计入</div></div>' +
+        '<div class="item-meta">' + ruleLabel(r) + ' · 自动计入</div></div>' +
         '<div class="item-val">' + money(r.amount, h.ccy) + '</div>' +
         '<span class="item-chev">›</span></div>';
     }).join('');
@@ -700,7 +729,7 @@
         '<div class="card-head"><h2>' + qu + ' 这期</h2><span class="small faint">' + due + '</span></div>' +
         '<p class="small muted" style="margin:0 0 14px">' +
           (fundCount ? '已关联 ' + fundCount + ' 只基金，可以在录入页一键按净值更新。' : '给基金填上代码，录入页就能按净值自动算市值。') +
-          (rules.length ? ' 定投每月自动记入 ¥' + fmtNum(monthly) + '。' : '') +
+          (rules.length ? ' 定投自动记入约 ¥' + fmtNum(monthly) + ' / 月。' : '') +
         '</p>' +
         '<div class="field" style="margin-bottom:14px"><label>记录日期</label>' +
         '<input id="start-date" type="date" value="' + todayISO() + '"></div>' +
@@ -1243,7 +1272,7 @@
         '<div class="field"><label>平台</label><select id="f-account">' + accOpts + '</select></div>' +
         '<div class="field"><label>分组</label><select id="f-group">' + grpOpts + '</select></div>' +
       '</div>' +
-      '<div class="grid3">' +
+      '<div class="grid2">' +
         '<div class="field"><label>币种</label><select id="f-ccy">' +
           Object.keys(CCY).map(function (k) { return '<option value="' + k + '"' + (k === h.ccy ? ' selected' : '') + '>' + CCY[k].name + '</option>'; }).join('') +
         '</select></div>' +
@@ -1251,14 +1280,29 @@
           '<option value="cash"' + (h.dividend === 'cash' ? ' selected' : '') + '>现金分红</option>' +
           '<option value="reinvest"' + (h.dividend === 'reinvest' ? ' selected' : '') + '>红利再投</option>' +
         '</select></div>' +
-        '<div class="field"><label>开始日期</label><input id="f-costdate" type="date" value="' + (h.costDate || todayISO()) + '"></div>' +
       '</div>' +
-      '<div class="field"><label>累计投入本金</label><input id="f-cost" type="text" inputmode="decimal" value="' + (h.cost ? h.cost : '') + '" placeholder="没填也能用"></div>' +
       '<div class="grid2">' +
-        '<div class="field"><label>每月定投金额（留空＝没有）</label>' +
+        '<div class="field"><label>开始日期</label><input id="f-costdate" type="date" value="' + (h.costDate || todayISO()) + '"></div>' +
+        '<div class="field"><label>累计投入本金</label><input id="f-cost" type="text" inputmode="decimal" value="' + (h.cost ? h.cost : '') + '" placeholder="可留空"></div>' +
+      '</div>' +
+      '<div class="field"><label>定投频率</label><select id="f-rule-freq">' +
+        '<option value="monthly"' + (!rule || !rule.freq || rule.freq === 'monthly' ? ' selected' : '') + '>每月</option>' +
+        '<option value="weekly"' + (rule && rule.freq === 'weekly' ? ' selected' : '') + '>每周</option>' +
+        '<option value="biweekly"' + (rule && rule.freq === 'biweekly' ? ' selected' : '') + '>每两周</option>' +
+      '</select></div>' +
+      '<div class="grid2">' +
+        '<div class="field"><label>每次金额（留空＝没有定投）</label>' +
         '<input id="f-rule-amount" type="text" inputmode="decimal" value="' + (rule ? rule.amount : '') + '" placeholder="0"></div>' +
-        '<div class="field"><label>每月扣款日</label>' +
-        '<input id="f-rule-day" type="text" inputmode="decimal" value="' + (rule ? rule.day : 5) + '" placeholder="5"></div>' +
+        '<div class="field"><label id="f-rule-when">每月几号</label>' +
+        '<input id="f-rule-day" type="text" inputmode="decimal" value="' + (rule && (!rule.freq || rule.freq === 'monthly') ? rule.day : 5) + '" placeholder="5"' +
+          (rule && rule.freq && rule.freq !== 'monthly' ? ' style="display:none"' : '') + '>' +
+        '<select id="f-rule-wd"' + (!rule || !rule.freq || rule.freq === 'monthly' ? ' style="display:none"' : '') + '>' +
+          ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(function (w, i) {
+            var v = i + 1;
+            var sel = rule && rule.freq && rule.freq !== 'monthly' && num(rule.day) === v ? ' selected' : '';
+            return '<option value="' + v + '"' + sel + '>' + w + '</option>';
+          }).join('') +
+        '</select></div>' +
       '</div>' +
       '<div style="height:6px"></div>' +
       '<button class="primary" data-act="save-holding" data-id="' + (isNew ? '' : h.id) + '">' + (isNew ? '添加' : '保存') + '</button>' +
@@ -1303,11 +1347,25 @@
       if (S.view === 'entry' && S.draft) S.draft.values[h.id] = num(h.cost);
     }
     var amt = num(document.getElementById('f-rule-amount').value);
-    var day = Math.min(28, Math.max(1, num(document.getElementById('f-rule-day').value) || 5));
+    var freq = document.getElementById('f-rule-freq').value;
+    var day = freq === 'monthly'
+      ? Math.min(28, Math.max(1, num(document.getElementById('f-rule-day').value) || 5))
+      : Math.min(7, Math.max(1, num(document.getElementById('f-rule-wd').value) || 1));
     var rule = (S.st.rules || []).filter(function (r) { return r.holdingId === h.id; })[0];
     if (amt > 0) {
-      if (rule) { rule.amount = amt; rule.day = day; rule.active = true; }
-      else S.st.rules.push({ id: uid(), holdingId: h.id, amount: amt, day: day, start: todayISO(), active: true });
+      if (rule) {
+        // 频率/日期/金额变了：只重建“今天之后”的流水，过去的投入视为已经发生、保持不变
+        if (rule.amount !== amt || (rule.freq || 'monthly') !== freq || rule.day !== day) {
+          var todayStr = todayISO();
+          S.st.flows = S.st.flows.filter(function (f) {
+            return !(f.auto && f.ruleId === rule.id && f.date > todayStr);
+          });
+          rule.start = todayStr;
+        }
+        rule.amount = amt; rule.freq = freq; rule.day = day; rule.active = true;
+      } else {
+        S.st.rules.push({ id: uid(), holdingId: h.id, amount: amt, freq: freq, day: day, start: todayISO(), active: true });
+      }
     } else if (rule) { rule.active = false; }
     materializeRules();
     save();
@@ -1947,6 +2005,15 @@
         e.target.value = '';
       }
       if (e.target.id === 'fl-account') fillFlowHoldings(e.target.value, null);
+      if (e.target.id === 'f-rule-freq') {
+        var m = e.target.value === 'monthly';
+        var dEl = document.getElementById('f-rule-day');
+        var wEl = document.getElementById('f-rule-wd');
+        var lab = document.getElementById('f-rule-when');
+        if (dEl) dEl.style.display = m ? '' : 'none';
+        if (wEl) wEl.style.display = m ? 'none' : '';
+        if (lab) lab.textContent = m ? '每月几号' : '星期几';
+      }
     });
   }
 
