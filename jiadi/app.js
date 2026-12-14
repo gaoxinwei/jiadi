@@ -9,7 +9,7 @@
   var NAV = window.Nav;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '2.1.0';
+  var APP_VERSION = '2.2.0';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -137,6 +137,8 @@
       if (!h.accountId && o.accounts[0]) h.accountId = o.accounts[0].id;
     });
     o.snapshots.forEach(function (s) { s.items = s.items || {}; s.nav = s.nav || {}; });
+    o.baseline = o.baseline || null;
+    if (o.baseline && !o.snapshots.some(function (s) { return s.id === o.baseline; })) o.baseline = null;
     return o;
   }
 
@@ -257,6 +259,13 @@
     var latest = snaps[idx];
     var prev = idx > 0 ? snaps[idx - 1] : null;
     res.idx = idx; res.latest = latest; res.prev = prev; res.snapTotal = snapTotal;
+
+    var bIdx = -1;
+    if (st.baseline) {
+      for (var bi = 0; bi <= idx; bi++) if (snaps[bi].id === st.baseline) { bIdx = bi; break; }
+    }
+    res.baselineIdx = bIdx;
+    res.baseline = bIdx >= 0 ? snaps[bIdx] : null;
     res.total = snapTotal(latest);
     res.prevTotal = prev ? snapTotal(prev) : null;
 
@@ -310,16 +319,20 @@
     }).filter(function (x) { return x.value > 0; });
 
     // 本期
-    var startDate, beginMV;
-    if (prev) { startDate = prev.date; beginMV = res.prevTotal; }
+    var startDate, beginMV, pFlows;
+    if (bIdx >= 0 && idx === bIdx) {
+      startDate = latest.date; beginMV = res.total; pFlows = [];
+    } else if (prev) { startDate = prev.date; beginMV = res.prevTotal; }
     else {
       var costs = st.holdings.filter(function (h) { return h.cost > 0; });
       var dts = costs.map(function (h) { return h.costDate || latest.date; }).sort();
       startDate = dts[0] || latest.date;
       beginMV = sum(st.holdings, function (h) { return toCNY(h.cost > 0 ? h.cost : num(latest.items[h.id]), h); });
     }
-    var pFlows = periodFlows(startDate, latest.date, byId)
-      .concat(injectionsFor(idx, snaps, startDate, latest.date));
+    if (!pFlows) {
+      pFlows = periodFlows(startDate, latest.date, byId)
+        .concat(injectionsFor(idx, snaps, startDate, latest.date));
+    }
     var netCF = sum(pFlows, function (f) { return f.amount; });
     res.period = {
       start: startDate, end: latest.date, beginMV: beginMV, netCF: netCF,
@@ -332,44 +345,68 @@
 
     // 累计
     var fi = firstIndexMap(snaps);
-    var invested = 0, withdrawn = 0, cfs = [];
+    var invested = 0, withdrawn = 0, cfs = [], firstDate;
+
+    // 每个持仓的成本（资产页显示累计盈亏用）
     st.holdings.forEach(function (h) {
       var k = fi[h.id];
       if (k == null) return;
       var base = h.cost > 0 ? h.cost : num(snaps[k].items[h.id]);
-      var bd = (h.cost > 0 && h.costDate) ? h.costDate : snaps[k].date;
-      invested += toCNY(base, h);
-      cfs.push({ date: bd, amount: -toCNY(base, h) });
       res.positions.forEach(function (p) { if (p.h.id === h.id) p.cost = toCNY(base, h); });
     });
-    st.flows.forEach(function (f) {
-      if (!(f.date <= latest.date)) return;
-      var h = byId[f.holdingId];
-      if (!h) return;
-      var a = num(f.amount) * rate(h.ccy);
-      if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
-      else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
-    });
+
+    if (bIdx >= 0) {
+      // 从收益起点开始：起点市值视为投入，之前的数据不参与收益
+      invested = snapTotal(snaps[bIdx]);
+      firstDate = snaps[bIdx].date;
+      cfs.push({ date: firstDate, amount: -invested });
+      st.flows.forEach(function (f) {
+        if (!(f.date > firstDate && f.date <= latest.date)) return;
+        var h = byId[f.holdingId];
+        if (!h) return;
+        var a = num(f.amount) * rate(h.ccy);
+        if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
+        else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
+      });
+    } else {
+      st.holdings.forEach(function (h) {
+        var k = fi[h.id];
+        if (k == null) return;
+        var base = h.cost > 0 ? h.cost : num(snaps[k].items[h.id]);
+        var bd = (h.cost > 0 && h.costDate) ? h.costDate : snaps[k].date;
+        invested += toCNY(base, h);
+        cfs.push({ date: bd, amount: -toCNY(base, h) });
+      });
+      st.flows.forEach(function (f) {
+        if (!(f.date <= latest.date)) return;
+        var h = byId[f.holdingId];
+        if (!h) return;
+        var a = num(f.amount) * rate(h.ccy);
+        if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
+        else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
+      });
+      firstDate = cfs.reduce(function (a, c) { return c.date < a ? c.date : a; }, cfs[0].date);
+    }
+
     cfs.push({ date: latest.date, amount: res.total });
     res.invested = invested;
     res.withdrawn = withdrawn;
     res.cumProfit = res.total + withdrawn - invested;
     res.cumRet = invested > 0 ? res.cumProfit / invested : null;
 
-    var firstDate = cfs.reduce(function (a, c) { return c.date < a ? c.date : a; }, cfs[0].date);
     res.days = C.daysBetween(firstDate, latest.date);
     res.xirr = C.xirr(cfs);
 
-    // TWR
+    // TWR（从收益起点之后开始）
     var rs = [];
-    for (var j = 1; j <= idx; j++) {
+    for (var j = (bIdx >= 0 ? bIdx + 1 : 1); j <= idx; j++) {
       var d0 = snaps[j - 1].date, d1 = snaps[j].date;
       var b = snapTotal(snaps[j - 1]), e = snapTotal(snaps[j]);
       var fl = periodFlows(d0, d1, byId).concat(injectionsFor(j, snaps, d0, d1));
       rs.push(C.periodReturn({ beginMV: b, endMV: e, start: d0, end: d1, flows: fl }));
     }
     res.twr = C.linkReturns(rs);
-    res.twrDays = C.daysBetween(snaps[0].date, latest.date);
+    res.twrDays = C.daysBetween(bIdx >= 0 ? snaps[bIdx].date : snaps[0].date, latest.date);
     res.twrAnnual = C.annualize(res.twr, res.twrDays);
 
     // 历史序列
@@ -607,6 +644,7 @@
       '<section class="card span2"><div class="card-head"><h2>按平台</h2>' +
         '<button class="link" data-act="goto" data-view="assets">明细</button></div>' +
         '<div class="list">' + accounts + '</div></section>' +
+      (a.baseline ? '<p class="footnote" style="margin-bottom:0">收益自 ' + a.baseline.date + ' 起算</p>' : '') +
       '<p class="footnote">数据只在这台手机上 · 每季度记得导出备份</p>' +
       '</div>';
   }
@@ -848,6 +886,9 @@
         '</div></details>' +
       '</section>' +
       '<section class="card span2"><div class="card-head"><h2>数据</h2></div>' +
+        '<div class="kv" style="border-bottom:1px solid var(--line-2)"><span>收益起点</span>' +
+          '<b>' + (S.st.baseline ? (S.st.snapshots.filter(function (x) { return x.id === S.st.baseline; })[0] || {}).date || '建账以来' : '建账以来') + '</b></div>' +
+        '<div style="height:10px"></div>' +
         '<div class="btn-row"><button class="ghost" data-act="sample">载入示例数据</button>' +
         '<button class="ghost danger" data-act="reset">清空全部</button></div>' +
       '</section>' +
@@ -1141,9 +1182,10 @@
       '<section class="card"><div class="card-head"><h2>分组变化</h2><span class="small faint">较上期</span></div><div class="legend">' + groupRows + '</div></section>' +
       '<section class="card"><div class="card-head"><h2>累计</h2></div>' +
         '<div class="legend">' +
-        '<div class="legend-row"><span></span><span class="lg-name">累计投入</span><span class="v">' + fmtNum(a.invested) + '</span><span class="p"></span></div>' +
+        '<div class="legend-row"><span></span><span class="lg-name">' + (a.baseline ? '起点以来投入' : '累计投入') + '</span><span class="v">' + fmtNum(a.invested) + '</span><span class="p"></span></div>' +
         '<div class="legend-row"><span></span><span class="lg-name">累计收益</span><span class="v ' + cls(a.cumProfit) + '">' + moneySigned(a.cumProfit) + '</span><span class="p">' + pct(a.cumRet) + '</span></div>' +
         '<div class="legend-row"><span></span><span class="lg-name">年化（XIRR）</span><span class="v">' + pct(a.xirr) + '</span><span class="p"></span></div>' +
+        '<div class="legend-row"><span></span><span class="lg-name">收益起点</span><span class="v">' + (a.baseline ? a.baseline.date : '建账以来') + '</span><span class="p"></span></div>' +
         '</div></section>' +
       '<div style="height:8px"></div>' +
       '<button class="primary big" data-act="goto" data-view="overview">完成</button>' +
@@ -1152,6 +1194,9 @@
         '<button class="ghost" data-act="export">导出备份</button>' +
       '</div>' +
       '<p class="footnote"><button data-act="del-snapshot" data-id="' + a.latest.id + '" style="color:var(--muted);text-decoration:underline">删除这期记录</button></p>' +
+      (S.st.baseline === a.latest.id
+        ? '<button class="link-line" data-act="clear-baseline">这期是收益起点 · 取消设置</button>'
+        : '<button class="link-line" data-act="set-baseline" data-id="' + a.latest.id + '">把这期设为收益起点（之前的调整不计入收益）</button>') +
       '</div></div>';
   }
 
@@ -1273,15 +1318,23 @@
 
   function flowSheet(id, holdingId) {
     var f = id ? S.st.flows.filter(function (x) { return x.id === id; })[0] : null;
-    var opts = S.st.holdings.filter(function (h) { return !h.archived; }).map(function (h) {
-      var acc = S.st.accounts.filter(function (a) { return a.id === h.accountId; })[0];
-      var sel = (f ? f.holdingId : holdingId) === h.id ? ' selected' : '';
-      return '<option value="' + h.id + '"' + sel + '>' + esc(h.name) + (acc ? ' · ' + esc(acc.name) : '') + '</option>';
+    var focusId = f ? f.holdingId : holdingId;
+    var focus = focusId ? S.st.holdings.filter(function (h) { return h.id === focusId; })[0] : null;
+    var usable = S.st.holdings.filter(function (h) { return !h.archived; });
+    if (!usable.length) { toast('先添加一个持仓'); return; }
+
+    var accs = S.st.accounts.filter(function (a) {
+      return usable.some(function (h) { return h.accountId === a.id; });
+    });
+    var accId = focus ? focus.accountId : accs[0].id;
+    var accOpts = accs.map(function (a) {
+      return '<option value="' + a.id + '"' + (a.id === accId ? ' selected' : '') + '>' + esc(a.name) + '</option>';
     }).join('');
-    if (!opts) { toast('先添加一个持仓'); return; }
+
     openSheet(
       '<h3>' + (f ? '修改流水' : '记一笔资金变动') + '</h3>' +
-      '<div class="field"><label>标的</label><select id="fl-holding">' + opts + '</select></div>' +
+      '<div class="field"><label>平台</label><select id="fl-account">' + accOpts + '</select></div>' +
+      '<div class="field"><label>基金</label><select id="fl-holding"></select></div>' +
       '<div class="field"><label>方向</label><div class="seg">' +
         '<button class="' + (!f || f.kind === 'in' ? 'on' : '') + '" data-act="flow-kind" data-kind="in">转入 / 投入</button>' +
         '<button class="' + (f && f.kind === 'out' ? 'on' : '') + '" data-act="flow-kind" data-kind="out">转出 / 取出</button></div></div>' +
@@ -1293,6 +1346,18 @@
       '<button class="primary" data-act="save-flow" data-id="' + (f ? f.id : '') + '">' + (f ? '保存修改' : '保存') + '</button>' +
       (f ? '<div style="height:10px"></div><button class="ghost danger" style="width:100%" data-act="del-flow" data-id="' + f.id + '">删除这笔</button>' : '')
     );
+    fillFlowHoldings(accId, focusId);
+  }
+
+  function fillFlowHoldings(accId, selectedId) {
+    var sel = document.getElementById('fl-holding');
+    if (!sel) return;
+    var list = S.st.holdings.filter(function (h) { return !h.archived && h.accountId === accId; });
+    sel.innerHTML = list.map(function (h) {
+      var g = groupById(h.groupId);
+      return '<option value="' + h.id + '"' + (h.id === selectedId ? ' selected' : '') + '>' +
+        esc(h.name) + (g ? ' · ' + esc(g.name) : '') + '</option>';
+    }).join('');
   }
 
   // 批量填基金代码
@@ -1504,9 +1569,24 @@
       if (S.st.snapshots.some(function (s) { return s.date === el.dataset.date; })) startEntry(el.dataset.date);
       return;
     }
+    if (act === 'set-baseline') {
+      if (confirm('把这一期设为收益起点？\n\n之前的涨跌不再计入收益，历史记录仍保留。适合初期数据还在调整的时候。')) {
+        S.st.baseline = el.dataset.id;
+        addLog('设置收益起点 ' + (S.st.snapshots.filter(function (x) { return x.id === el.dataset.id; })[0] || {}).date);
+        save(); render(); toast('已设为收益起点');
+      }
+      return;
+    }
+    if (act === 'clear-baseline') {
+      S.st.baseline = null;
+      addLog('取消收益起点');
+      save(); render(); toast('已恢复为建账以来');
+      return;
+    }
     if (act === 'del-snapshot') {
       if (confirm('删除这一期记录？只影响这一期的市值数据。')) {
         S.st.snapshots = S.st.snapshots.filter(function (x) { return x.id !== el.dataset.id; });
+        if (S.st.baseline === el.dataset.id) S.st.baseline = null;
         addLog('删除记录 ' + (el.dataset.date || ''));
         save(); S.reportId = null; setView('record'); toast('已删除');
       }
@@ -1866,6 +1946,7 @@
         importFile(e.target.files[0]);
         e.target.value = '';
       }
+      if (e.target.id === 'fl-account') fillFlowHoldings(e.target.value, null);
     });
   }
 
