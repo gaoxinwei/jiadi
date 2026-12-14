@@ -10,7 +10,7 @@
   var MK = window.Market;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '3.0.0';
+  var APP_VERSION = '3.0.1';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -438,7 +438,7 @@
     res.cumRet = invested > 0 ? res.cumProfit / invested : null;
 
     res.days = C.daysBetween(firstDate, latest.date);
-    res.xirr = C.xirr(cfs);
+    res.xirr = res.days > 0 ? C.xirr(cfs) : null;
 
     // TWR（从收益起点之后开始）
     var rs = [];
@@ -1465,19 +1465,21 @@
           '<option value="daily"' + (rule && rule.freq === 'daily' ? ' selected' : '') + '>每天（交易日）</option>' +
         '</select></div>' +
         '<div class="grid2">' +
-          '<div class="field"><label>每次金额（留空＝没有定投）</label>' +
+          '<div class="field" id="f-rule-amount-field"' + (rule && rule.freq === 'daily' ? ' style="grid-column:1 / -1"' : '') + '><label>每次金额（留空＝没有定投）</label>' +
           '<input id="f-rule-amount" type="text" inputmode="decimal" value="' + (rule ? rule.amount : '') + '" placeholder="0"></div>' +
-          '<div class="field"><label id="f-rule-when">每月几号</label>' +
-          '<input id="f-rule-day" type="text" inputmode="decimal" value="' + (rule && (!rule.freq || rule.freq === 'monthly') ? rule.day : 5) + '" placeholder="5"' +
-            (rule && rule.freq && rule.freq !== 'monthly' ? ' style="display:none"' : '') + '>' +
-          '<select id="f-rule-wd"' + (!rule || !rule.freq || rule.freq === 'monthly' ? ' style="display:none"' : '') + '>' +
-            ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(function (w, i) {
-              var v = i + 1;
-              var sel = rule && rule.freq && rule.freq !== 'monthly' && num(rule.day) === v ? ' selected' : '';
-              return '<option value="' + v + '"' + sel + '>' + w + '</option>';
-            }).join('') +
-          '</select></div>' +
+          '<div class="field" id="f-rule-when-field"' + (rule && rule.freq === 'daily' ? ' style="display:none"' : '') + '>' +
+            '<label id="f-rule-when">每月几号</label>' +
+            '<input id="f-rule-day" type="text" inputmode="decimal" value="' + (rule && (!rule.freq || rule.freq === 'monthly') ? rule.day : 5) + '" placeholder="5"' +
+              (rule && rule.freq && rule.freq !== 'monthly' ? ' style="display:none"' : '') + '>' +
+            '<select id="f-rule-wd"' + (!rule || !rule.freq || rule.freq === 'monthly' ? ' style="display:none"' : '') + '>' +
+              ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(function (w, i) {
+                var v = i + 1;
+                var sel = rule && rule.freq && rule.freq !== 'monthly' && num(rule.day) === v ? ' selected' : '';
+                return '<option value="' + v + '"' + sel + '>' + w + '</option>';
+              }).join('') +
+            '</select></div>' +
         '</div>' +
+        '<p class="small faint" id="f-rule-daily-hint" style="margin:2px 0 0;' + (rule && rule.freq === 'daily' ? '' : 'display:none') + '">每个交易日（周一至周五）自动记一笔</p>' +
       '</div>' +
       '<div style="height:6px"></div>' +
       '<button class="primary" data-act="save-holding" data-id="' + (isNew ? '' : h.id) + '">' + (isNew ? '添加' : '保存') + '</button>' +
@@ -1521,6 +1523,15 @@
       var ccy = document.getElementById('f-ccy');
       if (ccy) ccy.value = meta.ccy;
       if (!hasCodeType({ type: t }) && codeEl) codeEl.value = '';
+      if (t === 'cash' || t === 'gold') {
+        var wantKind = t;
+        var target = S.st.groups.filter(function (x) { return x.kind === wantKind; })[0];
+        var gSel = document.getElementById('f-group');
+        if (target && gSel) {
+          var cur = S.st.groups.filter(function (x) { return x.id === gSel.value; })[0];
+          if (!cur || cur.kind !== wantKind) gSel.value = target.id;
+        }
+      }
     }
   }
 
@@ -2328,16 +2339,23 @@
         importFile(e.target.files[0]);
         e.target.value = '';
       }
+      if (e.target.id === 'f-type') syncHoldingType(true);
       if (e.target.id === 'fl-account') { fillFlowHoldings(e.target.value, null); syncFlowPrice(); }
       if (e.target.id === 'fl-holding') syncFlowPrice();
       if (e.target.id === 'f-rule-freq') {
-        var m = e.target.value === 'monthly';
+        var v = e.target.value;
+        var field = document.getElementById('f-rule-when-field');
         var dEl = document.getElementById('f-rule-day');
         var wEl = document.getElementById('f-rule-wd');
         var lab = document.getElementById('f-rule-when');
-        if (dEl) dEl.style.display = m ? '' : 'none';
-        if (wEl) wEl.style.display = m ? 'none' : '';
-        if (lab) lab.textContent = m ? '每月几号' : '星期几';
+        var hint = document.getElementById('f-rule-daily-hint');
+        if (field) field.style.display = v === 'daily' ? 'none' : '';
+        var af = document.getElementById('f-rule-amount-field');
+        if (af) af.style.gridColumn = v === 'daily' ? '1 / -1' : '';
+        if (dEl) dEl.style.display = v === 'monthly' ? '' : 'none';
+        if (wEl) wEl.style.display = (v === 'weekly' || v === 'biweekly') ? '' : 'none';
+        if (lab) lab.textContent = v === 'monthly' ? '每月几号' : '星期几';
+        if (hint) hint.style.display = v === 'daily' ? '' : 'none';
       }
     });
   }
