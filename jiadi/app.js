@@ -10,7 +10,7 @@
   var MK = window.Market;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '3.0.2';
+  var APP_VERSION = '3.1.0';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -43,7 +43,7 @@
     fund:  { name: '基金', short: '基金', unit: '份额', code: '6 位基金代码', ccy: 'CNY', numeric: true },
     stock: { name: '股票', short: 'A股', unit: '股数', code: '6 位股票代码', ccy: 'CNY', numeric: true },
     hk:    { name: '港股', short: '港股', unit: '股数', code: '4–5 位港股代码', ccy: 'HKD', numeric: true },
-    us:    { name: '美股', short: '美股', unit: '股数', code: '字母代码，如 QQQ', ccy: 'USD', numeric: false },
+    us:    { name: '美股/美债', short: '美股/美债', unit: '股数', code: '字母代码，如 QQQ / TLT', ccy: 'USD', numeric: false },
     gold:  { name: '黄金', short: '黄金', unit: '克数', code: '', ccy: 'CNY', numeric: false },
     cash:  { name: '现金', short: '现金', unit: '', code: '', ccy: 'CNY', numeric: false },
     other: { name: '其他', short: '其他', unit: '', code: '', ccy: 'CNY', numeric: false }
@@ -70,10 +70,16 @@
     draft: null,
     reportId: null,
     dim: 'group',        // 总览饼图维度
-    assetDim: 'group',   // 资产页维度
+    assetDim: 'account', // 资产页默认按平台（R1）
+    assetOpen: {},       // 展开的平台
+    groupCollapsed: {},  // 收起的分组
+    privacy: true,       // 隐私模式：默认隐藏数字（R2）
+    pnlSort: 'amount',   // 本期盈亏排序（R5）
     sheetOpen: false,
     refreshing: false
   };
+
+  function masked() { return '••••'; }
 
   // ---------------------------------------------------------------- 工具
   function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
@@ -92,6 +98,7 @@
     return isFinite(x) ? x : 0;
   }
   function fmtNum(v, digits) {
+    if (S.privacy) return masked();
     var n = num(v);
     var abs = Math.abs(n);
     if (digits === 2 || (digits !== 0 && abs > 0 && abs < 1000)) return nf2.format(n);
@@ -99,15 +106,17 @@
   }
   function money(v, ccy) { return CCY[ccy || 'CNY'].sym + fmtNum(v); }
   function moneySigned(v, ccy) {
+    if (S.privacy) return CCY[ccy || 'CNY'].sym + masked();
     var n = num(v);
     return (n > 0 ? '+' : n < 0 ? '-' : '') + CCY[ccy || 'CNY'].sym + fmtNum(Math.abs(n));
   }
   function pct(v, digits) {
     if (v == null || !isFinite(v)) return '—';
+    if (S.privacy) return '••';
     var p = v * 100;
     return (p > 0 ? '+' : '') + p.toFixed(digits == null ? 1 : digits) + '%';
   }
-  function cls(v) { return v > 0 ? 'pos' : v < 0 ? 'neg' : ''; }
+  function cls(v) { return S.privacy ? '' : (v > 0 ? 'pos' : v < 0 ? 'neg' : ''); }
   function toast(msg) {
     var el = document.getElementById('toast');
     el.textContent = msg;
@@ -116,11 +125,13 @@
     toast._t = setTimeout(function () { el.classList.remove('show'); }, 2600);
   }
   function sum(arr, fn) { var t = 0; for (var i = 0; i < arr.length; i++) t += fn ? fn(arr[i]) : arr[i]; return t; }
-  function wan(v) { return (num(v) / 10000).toFixed(1) + '万'; }
+  function wan(v) { return S.privacy ? '••' : ((num(v) / 10000).toFixed(1) + '万'); }
   function shortNum(v) {
+    if (S.privacy) return '••';
     var n = num(v);
     return Math.abs(n) >= 10000 ? (n / 10000).toFixed(1) + '万' : nf0.format(Math.round(n));
   }
+  function qtyStr(v) { return S.privacy ? '••' : String(v); }
 
   // ---------------------------------------------------------------- 存储
   function defaultGroups() { return GROUP_DEFS.map(function (g) { return Object.assign({}, g); }); }
@@ -680,7 +691,7 @@
       return '<div class="legend-row"><span class="dot" style="background:' + x.color + '"></span>' +
         '<span class="lg-name">' + esc(x.name) + '</span>' +
         '<span class="v">' + shortNum(x.value) + '</span>' +
-        '<span class="p">' + (x.pct * 100).toFixed(1) + '%</span></div>';
+        '<span class="p">' + (S.privacy ? '••' : (x.pct * 100).toFixed(1) + '%') + '</span></div>';
     }).join('');
 
     var trendRows = a.series.slice().reverse().map(function (s) {
@@ -695,7 +706,7 @@
         '<div class="item-main"><div class="item-name">' + esc(x.name) + '</div>' +
         '<div class="item-meta">' + x.count + ' 个持仓</div></div>' +
         '<div><div class="item-val">' + money(x.value) + '</div>' +
-        '<div class="item-sub">' + (x.pct * 100).toFixed(1) + '%</div></div>' +
+        '<div class="item-sub">' + (S.privacy ? '••' : (x.pct * 100).toFixed(1) + '%') + '</div></div>' +
         '<span class="item-chev">›</span></div>';
     }).join('');
 
@@ -780,7 +791,7 @@
     var fundCount = S.st.holdings.filter(function (h) { return !h.archived && h.code; }).length;
 
     return '<div class="page grid">' +
-      '<h1 class="page-title">记账<small>三个月一次，只改有变动的数字</small></h1>' +
+      '<h1 class="page-title">记账</h1>' +
       '<div class="card span2">' +
         '<div class="card-head"><h2>' + qu + ' 这期</h2><span class="small faint">' + due + '</span></div>' +
         '<p class="small muted" style="margin:0 0 14px">' +
@@ -825,8 +836,8 @@
       var t = typeOf(h);
       var meta = TYPES[t];
       var extra = '';
-      if (hasUnitsType(h) && h.units) extra = h.units + ' ' + (t === 'gold' ? '克' : '股');
-      var priceInfo = (latest.prices && latest.prices[h.id]) ? ' @ ' + latest.prices[h.id].price : '';
+      if (hasUnitsType(h) && h.units) extra = qtyStr(h.units) + ' ' + (t === 'gold' ? '克' : '股');
+      var priceInfo = (latest.prices && latest.prices[h.id]) ? ' @ ' + qtyStr(latest.prices[h.id].price) : '';
       return '<div class="item" data-act="edit-holding" data-id="' + h.id + '">' +
         '<span class="dot" style="background:' + (g ? g.color : '#ccc') + '"></span>' +
         '<div class="item-main"><div class="item-name">' + esc(h.name) + '</div>' +
@@ -849,19 +860,21 @@
         if (!list.length) return '';
         list.sort(function (x, y) { return num(latest.items[y.id]) - num(latest.items[x.id]); });
         var tot = sum(list, function (h) { return toCNY(num(latest.items[h.id]), h); });
-        return '<section class="card"><div class="card-head"><h2>' +
+        var closed = !!S.groupCollapsed[g.id];
+        return '<section class="card"><div class="card-head toggle" data-act="toggle-group" data-id="' + g.id + '"><h2>' +
           '<span class="dot" style="background:' + g.color + ';margin-right:7px"></span>' + esc(g.name) + '</h2>' +
-          '<span class="small faint">' + money(tot) + '</span></div>' +
-          '<div class="list">' + list.map(holdingRow).join('') + '</div></section>';
+          '<span class="small faint">' + list.length + ' 只 · ' + money(tot) + ' ' + (closed ? '▸' : '▾') + '</span></div>' +
+          (closed ? '' : '<div class="list">' + list.map(holdingRow).join('') + '</div>') + '</section>';
       }).join('');
     } else {
       body = S.st.accounts.map(function (acc) {
         var list = S.st.holdings.filter(function (h) { return !h.archived && h.accountId === acc.id; });
         if (!list.length) return '';
         var tot = sum(list, function (h) { return toCNY(num(latest.items[h.id]), h); });
-        return '<section class="card"><div class="card-head"><h2>' + esc(acc.name) + '</h2>' +
-          '<span class="small faint">' + money(tot) + '</span></div>' +
-          '<div class="list">' + list.map(holdingRow).join('') + '</div></section>';
+        var open = !!S.assetOpen[acc.id];
+        return '<section class="card"><div class="card-head toggle" data-act="toggle-account" data-id="' + acc.id + '"><h2>' + esc(acc.name) + '</h2>' +
+          '<span class="small faint">' + list.length + ' 只 · ' + money(tot) + ' ' + (open ? '▾' : '▸') + '</span></div>' +
+          (open ? '<div class="list">' + list.map(holdingRow).join('') + '</div>' : '') + '</section>';
       }).join('');
     }
 
@@ -875,8 +888,8 @@
           '<button class="top-add solid" data-act="new-holding">＋ 持仓</button>' +
         '</div></div>' +
       '<div class="chips" style="margin-bottom:12px">' +
-        '<button class="chip-mini ' + (byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="group">按分组</button>' +
         '<button class="chip-mini ' + (!byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="account">按平台</button>' +
+        '<button class="chip-mini ' + (byGroup ? 'on' : '') + '" data-act="asset-dim" data-dim="group">按分组</button>' +
       '</div>' +
       (noCode ? '<div class="card tight span2" data-act="code-sheet"><span>' + noCode + ' 只持仓还没填代码，填了才能一键刷新</span><b class="link">去填 ›</b></div>' : '') +
       (empty ? '<div class="card empty"><div class="empty-icon">＋</div><h3>还没有持仓</h3>' +
@@ -1056,7 +1069,7 @@
             (failReason ? '<span class="tag warn">未刷新：' + esc(failReason) + '</span>' : '') +
             (hasUnitsType(h) && !(d.units[h.id] > 0 && d.prices[h.id] > 0) ? '<span class="tag warn">缺数量，沿用上期</span>' : '') +
             (h.code ? '<span class="mono">' + esc(h.code) + '</span>' : '') +
-            (d.navs[h.id] ? '<span class="navp">净值 ' + d.navs[h.id].nav.toFixed(4) + '</span>' : '') +
+            (d.navs[h.id] ? '<span class="navp">净值 ' + qtyStr(d.navs[h.id].nav.toFixed(4)) + '</span>' : '') +
             (prev != null ? '<span class="erow-prev">上期 ' + fmtNum(prev) + '</span>' : '<span class="erow-prev">新建</span>') +
             '</div>';
 
@@ -1300,7 +1313,7 @@
       var prev = snapTotal(baseSnap);
       var diff = total - prev;
       delta.className = 'sum-delta ' + cls(diff);
-      delta.textContent = (diff >= 0 ? '+' : '') + fmtNum(diff) + '（' + (prev ? (diff / prev * 100).toFixed(1) + '%' : '—') + '） 较 ' + baseSnap.date.slice(5);
+      delta.textContent = (diff >= 0 ? '+' : '') + fmtNum(diff) + '（' + (prev ? (S.privacy ? '••' : (diff / prev * 100).toFixed(1) + '%') : '—') + '） 较 ' + baseSnap.date.slice(5);
     } else {
       delta.className = 'sum-delta';
       delta.textContent = '首次记录';
@@ -1373,6 +1386,45 @@
     setView('report');
   }
 
+  // ---------------------------------------------------------------- 本期盈亏（全部）
+  function viewPnl() {
+    var a = analyze(S.reportId);
+    if (a.empty || !a.latest) return '<div class="page"><h1 class="page-title">没有数据</h1></div>';
+    var rows = a.positions.slice();
+    if (S.pnlSort === 'pct') {
+      rows.sort(function (x, y) {
+        var rx = x.ret == null ? -Infinity : x.ret;
+        var ry = y.ret == null ? -Infinity : y.ret;
+        return ry - rx;
+      });
+    } else {
+      rows.sort(function (x, y) { return y.profit - x.profit; });
+    }
+    var list = rows.map(function (r) {
+      var acc = S.st.accounts.filter(function (x) { return x.id === r.h.accountId; })[0];
+      return '<div class="item">' +
+        '<span class="dot" style="background:' + r.group.color + '"></span>' +
+        '<div class="item-main"><div class="item-name">' + esc(r.h.name) + '</div>' +
+        '<div class="item-meta">' + esc(r.group.name) + (acc ? ' · ' + esc(acc.name) : '') + '</div></div>' +
+        '<div><div class="item-val ' + cls(r.profit) + '">' + moneySigned(r.profit) + '</div>' +
+        '<div class="item-sub">' + (r.ret == null ? '—' : pct(r.ret)) + ' · 市值 ' + money(r.cny) + '</div></div>' +
+        '</div>';
+    }).join('');
+
+    return '<div style="padding-bottom:calc(24px + var(--safe-b))">' +
+      '<div class="entry-nav"><button class="act muted" data-act="open-report" data-id="' + a.latest.id + '">‹ 结算</button>' +
+        '<div class="title">本期盈亏 · ' + a.latest.date + '</div><span style="width:44px"></span></div>' +
+      '<div class="page" style="padding-top:12px">' +
+        '<div class="chips" style="margin-bottom:12px">' +
+          '<button class="chip-mini ' + (S.pnlSort !== 'pct' ? 'on' : '') + '" data-act="pnl-sort" data-sort="amount">按金额</button>' +
+          '<button class="chip-mini ' + (S.pnlSort === 'pct' ? 'on' : '') + '" data-act="pnl-sort" data-sort="pct">按收益率</button>' +
+        '</div>' +
+        '<div class="card">' + (rows.length ? '<div class="list">' + list + '</div>' : '<p class="small muted">本期没有盈亏</p>') + '</div>' +
+        '<p class="footnote">本期盈亏 = 期末市值 − 期初市值 − 期间净投入' +
+          (a.baseline ? '；收益自 ' + a.baseline.date + ' 起算' : '') + '</p>' +
+      '</div></div>';
+  }
+
   // ---------------------------------------------------------------- 结算
   function viewReport() {
     var a = analyze(S.reportId);
@@ -1409,7 +1461,9 @@
         '<div class="k2">' + (a.prev ? '较 ' + a.prev.date : '建账首期') + '</div>' +
       '</div></section>' +
       (p.dividends > 0 ? '<div class="card tight"><span class="muted">本期已识别分红并记入流水</span><b class="pos">¥' + fmtNum(p.dividends) + '</b></div>' : '') +
-      (top.length ? '<section class="card"><div class="card-head"><h2>这期谁在赚 / 谁在拖</h2></div><div class="list">' + list + '</div></section>' : '') +
+      '<section class="card"><div class="card-head"><h2>这期谁在赚 / 谁在拖</h2>' +
+        '<button class="link" data-act="open-pnl">查看全部 ' + a.positions.length + ' 只 ›</button></div>' +
+        (top.length ? '<div class="list">' + list + '</div>' : '<p class="small muted">本期没有盈亏</p>') + '</section>' +
       '<section class="card"><div class="card-head"><h2>本期变化</h2><span class="small faint">钱从哪来、到哪去</span></div>' +
         '<div class="kv"><span>期初资产</span><b class="num">' + fmtNum(p.beginMV) + '</b></div>' +
         '<div class="kv"><span>期间净投入</span><b class="num ' + (p.netCF >= 0 ? 'pos' : 'neg') + '">' + moneySigned(p.netCF) + '</b></div>' +
@@ -1909,8 +1963,19 @@
     if (v === 'assets') return viewAssets();
     if (v === 'flows') return viewFlows();
     if (v === 'more') return viewMore();
+    if (v === 'pnl') return viewPnl();
     if (v === 'log') return viewLog();
     return viewOverview();
+  }
+
+  function updateEye() {
+    var el = document.getElementById('eye');
+    if (!el) return;
+    el.classList.toggle('off', S.privacy);
+    el.setAttribute('aria-label', S.privacy ? '显示数字' : '隐藏数字');
+    el.innerHTML = S.privacy
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.2A9.8 9.8 0 0 1 12 5c5 0 9 4 10 7-.4 1.2-1.4 2.8-2.8 4.1"/><path d="M6.3 7.4C4.6 8.6 3.4 10.2 2 12c1 3 5 7 10 7 1.5 0 2.9-.3 4.2-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c1-3 5-7 10-7s9 4 10 7c-1 3-5 7-10 7S3 15 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
   }
 
   function render() {
@@ -1926,15 +1991,24 @@
       app.innerHTML = viewReport();
       tab.innerHTML = '';
       tab.style.display = 'none';
+    } else if (S.view === 'pnl') {
+      app.innerHTML = viewPnl();
+      tab.innerHTML = '';
+      tab.style.display = 'none';
     } else {
       app.innerHTML = viewHTML(S.view);
       tab.style.display = '';
       tab.innerHTML = tabbarHTML(S.view);
     }
+    updateEye();
     if (S.lastView !== S.view) window.scrollTo(0, 0);
     S.lastView = S.view;
   }
-  function setView(v) { S.view = v; render(); }
+  function setView(v) {
+    if (v === 'assets' && S.view !== 'assets') { S.assetOpen = {}; S.groupCollapsed = {}; }
+    S.view = v;
+    render();
+  }
 
   // ---------------------------------------------------------------- 事件
   function onClick(e) {
@@ -1943,7 +2017,12 @@
     var act = el.dataset.act;
 
     if (act === 'goto') { setView(el.dataset.view); return; }
+    if (act === 'toggle-privacy') { S.privacy = !S.privacy; render(); return; }
     if (act === 'dim') { S.dim = el.dataset.dim; render(); return; }
+    if (act === 'toggle-account') { S.assetOpen[el.dataset.id] = !S.assetOpen[el.dataset.id]; render(); return; }
+    if (act === 'toggle-group') { S.groupCollapsed[el.dataset.id] = !S.groupCollapsed[el.dataset.id]; render(); return; }
+    if (act === 'pnl-sort') { S.pnlSort = el.dataset.sort; render(); return; }
+    if (act === 'open-pnl') { S.pnlSort = S.pnlSort || 'amount'; setView('pnl'); return; }
     if (act === 'asset-dim') { S.assetDim = el.dataset.dim; render(); return; }
     if (act === 'start-entry') {
       var dEl = document.getElementById('start-date');
@@ -2393,6 +2472,17 @@
       if (e.target.matches && e.target.matches('input[data-fx]')) {
         S.st.settings.fx[e.target.dataset.fx] = num(e.target.value) || 1;
         save();
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden && !S.privacy) {
+        S.privacy = true;
+        if (S.view === 'entry' && S.draft) {
+          document.querySelectorAll('input[data-hid]').forEach(function (inp) { S.draft.values[inp.dataset.hid] = num(inp.value); });
+          document.querySelectorAll('input[data-units]').forEach(function (inp) { S.draft.units[inp.dataset.units] = num(inp.value) || null; });
+          document.querySelectorAll('input[data-price]').forEach(function (inp) { S.draft.prices[inp.dataset.price] = num(inp.value) || null; });
+        }
+        render();
       }
     });
     document.addEventListener('change', function (e) {

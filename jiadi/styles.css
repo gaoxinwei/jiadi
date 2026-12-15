@@ -414,3 +414,14 @@ details.help .body b { color: var(--ink); }
 .erow-unitline input:focus { outline: none; border-color: var(--brand); }
 .erow-unitline .ux { font-size: 11px; color: var(--muted); }
 .erow-unitline .ut { margin-left: auto; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* 隐私模式：悬浮眼睛 */
+.eye-btn {
+  position: fixed; right: 16px; bottom: calc(86px + var(--safe-b)); z-index: 45;
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  background: #fff; border: 1px solid var(--line); color: var(--ink-2);
+  box-shadow: var(--shadow);
+}
+.eye-btn.off { background: var(--brand-soft); color: var(--brand-2); }
+.eye-btn svg { width: 22px; height: 22px; }
+.card-head.toggle { cursor: pointer; }
