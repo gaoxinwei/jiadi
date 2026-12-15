@@ -10,7 +10,7 @@
   var MK = window.Market;
   var LS_KEY = 'jiadi.v2';
   var OLD_KEY = 'jiadi.v1';
-  var APP_VERSION = '3.1.0';
+  var APP_VERSION = '3.2.0';
 
   // ---------------------------------------------------------------- 常量
   var KINDS = [
@@ -29,6 +29,7 @@
     { id: 'g_os_bond', name: '海外债券', kind: 'bond', color: '#60C8E8' },
     { id: 'g_gold', name: '黄金', kind: 'gold', color: '#F2B33D' },
     { id: 'g_cash', name: '现金', kind: 'cash', color: '#A7B5B1' },
+    { id: 'g_ins', name: '保险/长期储蓄', kind: 'other', color: '#94A3B8' },
     { id: 'g_other', name: '其他', kind: 'other', color: '#CBD5D1' }
   ];
   var GROUP_COLORS = ['#3B82F6', '#22C1B4', '#8B5CF6', '#60C8E8', '#F2B33D', '#F08A7E', '#6ECF8E', '#A7B5B1'];
@@ -45,10 +46,11 @@
     hk:    { name: '港股', short: '港股', unit: '股数', code: '4–5 位港股代码', ccy: 'HKD', numeric: true },
     us:    { name: '美股/美债', short: '美股/美债', unit: '股数', code: '字母代码，如 QQQ / TLT', ccy: 'USD', numeric: false },
     gold:  { name: '黄金', short: '黄金', unit: '克数', code: '', ccy: 'CNY', numeric: false },
+    insurance: { name: '保险/储蓄险', short: '保险/储蓄险', unit: '', code: '', ccy: 'USD', numeric: false },
     cash:  { name: '现金', short: '现金', unit: '', code: '', ccy: 'CNY', numeric: false },
     other: { name: '其他', short: '其他', unit: '', code: '', ccy: 'CNY', numeric: false }
   };
-  var TYPE_ORDER = ['fund', 'stock', 'hk', 'us', 'gold', 'cash', 'other'];
+  var TYPE_ORDER = ['fund', 'stock', 'hk', 'us', 'gold', 'cash', 'insurance', 'other'];
 
   function typeOf(h) { return (h && h.type) || 'fund'; }
   function typeMeta(h) { return TYPES[typeOf(h)] || TYPES.other; }
@@ -136,6 +138,23 @@
   // ---------------------------------------------------------------- 存储
   function defaultGroups() { return GROUP_DEFS.map(function (g) { return Object.assign({}, g); }); }
 
+  var CASH_CAT_DEFS = [
+    ['c_house', '房贷/房租', '#E17055'],
+    ['c_home', '装修/家居', '#F39C12'],
+    ['c_edu', '教育', '#8E44AD'],
+    ['c_med', '医疗健康', '#16A085'],
+    ['c_travel', '旅行', '#2980B9'],
+    ['c_car', '交通/购车', '#2C3E50'],
+    ['c_ins', '保险', '#7F8C8D'],
+    ['c_digital', '数码/家电', '#D35400'],
+    ['c_gift', '人情/礼金', '#C0392B'],
+    ['c_tax', '税费', '#6C5CE7'],
+    ['c_other', '其他', '#95A5A6']
+  ];
+  function defaultCashCategories() {
+    return CASH_CAT_DEFS.map(function (c) { return { id: c[0], name: c[1], color: c[2] }; });
+  }
+
   function groupForLegacy(h) {
     if (h.cls === 'cash') return 'g_cash';
     if (h.cls === 'gold') return 'g_gold';
@@ -155,9 +174,17 @@
     o.log = o.log || [];
     o.settings = o.settings || {};
     o.settings.fx = o.settings.fx || { USD: 7.15, HKD: 0.92 };
+    o.settings.bigThreshold = num(o.settings.bigThreshold) || 5000;
+    o.cashflow = o.cashflow || {};
+    o.cashflow.months = o.cashflow.months || [];
+    o.cashflow.items = o.cashflow.items || [];
+    o.cashCategories = (o.cashCategories && o.cashCategories.length) ? o.cashCategories : defaultCashCategories();
     if (o.settings.fx.USD == null) o.settings.fx.USD = 7.15;
     if (o.settings.fx.HKD == null) o.settings.fx.HKD = 0.92;
     if (!o.groups || !o.groups.length) o.groups = defaultGroups();
+    if (!o.groups.some(function (g) { return g.id === 'g_ins'; })) {
+      o.groups.push({ id: 'g_ins', name: '保险/长期储蓄', kind: 'other', color: '#94A3B8' });
+    }
     o.holdings.forEach(function (h) {
       h.ccy = h.ccy || 'CNY';
       h.cost = num(h.cost);
@@ -240,7 +267,9 @@
   function seedState() {
     return normalize({
       v: 2,
-      settings: { fx: { USD: 7.15, HKD: 0.92 }, lastBackup: null, createdAt: nowISO() },
+      settings: { fx: { USD: 7.15, HKD: 0.92 }, lastBackup: null, createdAt: nowISO(), bigThreshold: 5000 },
+      cashflow: { months: [], items: [] },
+      cashCategories: defaultCashCategories(),
       groups: defaultGroups(),
       accounts: [
         { id: uid(), name: '招商银行', color: '#C8102E' },
@@ -338,10 +367,12 @@
           start: prev.date, end: latest.date, flows: flows
         });
       }
+      var isIns = typeOf(h) === 'insurance';
       return {
         h: h, mv: mv, cny: toCNY(mv, h), prevMV: prevMV, netIn: netIn,
-        profit: toCNY(mv, h) - toCNY(prevMV, h) - netIn, ret: ret,
-        group: groupById(h.groupId), kind: kindOf(h)
+        profit: isIns ? 0 : toCNY(mv, h) - toCNY(prevMV, h) - netIn,
+        ret: isIns ? null : ret,
+        group: groupById(h.groupId), kind: kindOf(h), isInsurance: isIns
       };
     }).filter(function (p) { return p.mv !== 0 || p.prevMV !== 0; });
 
@@ -372,96 +403,136 @@
       return { id: k, name: CCY[k].name, value: v, pct: res.total ? v / res.total : 0 };
     }).filter(function (x) { return x.value > 0; });
 
-    // 本期
-    var startDate, beginMV, pFlows;
-    if (bIdx >= 0 && idx === bIdx) {
-      startDate = latest.date; beginMV = res.total; pFlows = [];
-    } else if (prev) { startDate = prev.date; beginMV = res.prevTotal; }
-    else {
-      var costs = st.holdings.filter(function (h) { return h.cost > 0; });
-      var dts = costs.map(function (h) { return h.costDate || latest.date; }).sort();
-      startDate = dts[0] || latest.date;
-      beginMV = sum(st.holdings, function (h) { return toCNY(h.cost > 0 ? h.cost : num(latest.items[h.id]), h); });
-    }
-    if (!pFlows) {
-      pFlows = periodFlows(startDate, latest.date, byId)
-        .concat(injectionsFor(idx, snaps, startDate, latest.date));
-    }
-    var netCF = sum(pFlows, function (f) { return f.amount; });
-    res.period = {
-      start: startDate, end: latest.date, beginMV: beginMV, netCF: netCF,
-      profit: res.total - beginMV - netCF,
-      ret: beginMV > 0 ? C.periodReturn({ beginMV: beginMV, endMV: res.total, start: startDate, end: latest.date, flows: pFlows }) : null
-    };
-    res.period.dividends = sum(st.flows.filter(function (f) {
-      return f.note && f.note.indexOf('分红') === 0 && f.date > startDate && f.date <= latest.date;
-    }), function (f) { return num(f.amount) * rate((byId[f.holdingId] || {}).ccy); });
+    // 收益口径：总资产 = 全部持仓（剔除保险）；投资 = 再剔除现金
+    var keepCore = function (h) { return typeOf(h) !== 'insurance'; };
+    var keepInvest = function (h) { return typeOf(h) !== 'insurance' && typeOf(h) !== 'cash'; };
 
-    // 累计
-    var fi = firstIndexMap(snaps);
-    var invested = 0, withdrawn = 0, cfs = [], firstDate;
+    function perfFor(keep) {
+      var hs = st.holdings.filter(keep);
+      function tot(s) { return sum(hs, function (h) { return toCNY(s.items[h.id], h); }); }
+      var out = {};
+      out.total = tot(latest);
+      out.prevTotal = prev ? tot(prev) : null;
+
+      var startDate, beginMV, pFlows;
+      if (bIdx >= 0 && idx === bIdx) { startDate = latest.date; beginMV = out.total; pFlows = []; }
+      else if (prev) { startDate = prev.date; beginMV = out.prevTotal; }
+      else {
+        var dts = hs.filter(function (h) { return h.cost > 0; }).map(function (h) { return h.costDate || latest.date; }).sort();
+        startDate = dts[0] || latest.date;
+        beginMV = sum(hs, function (h) { return toCNY(h.cost > 0 ? h.cost : num(latest.items[h.id]), h); });
+      }
+      if (!pFlows) {
+        pFlows = periodFlows(startDate, latest.date, byId).filter(function (f) {
+          var h = byId[f.hid]; return h && keep(h);
+        }).concat(injectionsFor(idx, snaps, startDate, latest.date).filter(function (f) {
+          var h = byId[f.hid]; return h && keep(h);
+        }));
+      }
+      var netCF = sum(pFlows, function (f) { return f.amount; });
+      out.period = {
+        start: startDate, end: latest.date, beginMV: beginMV, netCF: netCF,
+        profit: out.total - beginMV - netCF,
+        ret: beginMV > 0 ? C.periodReturn({ beginMV: beginMV, endMV: out.total, start: startDate, end: latest.date, flows: pFlows }) : null
+      };
+
+      var fi = firstIndexMap(snaps);
+      var invested = 0, withdrawn = 0, cfs = [], firstDate;
+      if (bIdx >= 0) {
+        invested = tot(snaps[bIdx]); firstDate = snaps[bIdx].date;
+        cfs.push({ date: firstDate, amount: -invested });
+        st.flows.forEach(function (f) {
+          if (!(f.date > firstDate && f.date <= latest.date)) return;
+          var h = byId[f.holdingId]; if (!h || !keep(h)) return;
+          var a = num(f.amount) * rate(h.ccy);
+          if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
+          else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
+        });
+      } else {
+        hs.forEach(function (h) {
+          var k = fi[h.id]; if (k == null) return;
+          var base = h.cost > 0 ? h.cost : num(snaps[k].items[h.id]);
+          var bd = (h.cost > 0 && h.costDate) ? h.costDate : snaps[k].date;
+          invested += toCNY(base, h);
+          cfs.push({ date: bd, amount: -toCNY(base, h) });
+        });
+        st.flows.forEach(function (f) {
+          if (!(f.date <= latest.date)) return;
+          var h = byId[f.holdingId]; if (!h || !keep(h)) return;
+          var a = num(f.amount) * rate(h.ccy);
+          if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
+          else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
+        });
+        firstDate = cfs.length ? cfs.reduce(function (a, c) { return c.date < a ? c.date : a; }, cfs[0].date) : latest.date;
+      }
+
+      cfs.push({ date: latest.date, amount: out.total });
+      out.invested = invested; out.withdrawn = withdrawn;
+      out.cumProfit = out.total + withdrawn - invested;
+      out.cumRet = invested > 0 ? out.cumProfit / invested : null;
+      out.days = C.daysBetween(firstDate, latest.date);
+      out.xirr = out.days > 0 ? C.xirr(cfs) : null;
+
+      var rs = [];
+      for (var j = (bIdx >= 0 ? bIdx + 1 : 1); j <= idx; j++) {
+        var d0 = snaps[j - 1].date, d1 = snaps[j].date;
+        var b = tot(snaps[j - 1]), e = tot(snaps[j]);
+        var fl = periodFlows(d0, d1, byId).filter(function (f) {
+          var h = byId[f.hid]; return h && keep(h);
+        }).concat(injectionsFor(j, snaps, d0, d1).filter(function (f) {
+          var h = byId[f.hid]; return h && keep(h);
+        }));
+        rs.push(C.periodReturn({ beginMV: b, endMV: e, start: d0, end: d1, flows: fl }));
+      }
+      out.twr = C.linkReturns(rs);
+      out.twrDays = C.daysBetween(bIdx >= 0 ? snaps[bIdx].date : snaps[0].date, latest.date);
+      out.twrAnnual = C.annualize(out.twr, out.twrDays);
+      return out;
+    }
+
+    var perf = perfFor(keepCore);
+    var perfInvest = perfFor(keepInvest);
+    res.perf = perf;
+    res.investPerf = perfInvest;
+
+    // 保险：计入总资产，不参与收益
+    var insHs = st.holdings.filter(function (h) { return typeOf(h) === 'insurance'; });
+    var insEnd = sum(insHs, function (h) { return toCNY(latest.items[h.id], h); });
+    var insBegin;
+    if (bIdx >= 0 && idx === bIdx) insBegin = insEnd;
+    else if (prev) insBegin = sum(insHs, function (h) { return toCNY(prev.items[h.id], h); });
+    else insBegin = sum(insHs, function (h) { return toCNY(h.cost > 0 ? h.cost : num(latest.items[h.id]), h); });
+    var insFlows = sum(periodFlows(perf.period.start, latest.date, byId).filter(function (f) {
+      var h = byId[f.hid]; return h && typeOf(h) === 'insurance';
+    }), function (f) { return f.amount; });
+    res.insurance = { total: insEnd, begin: insBegin, flows: insFlows, change: insEnd - insBegin - insFlows };
+
+    // 兼容字段：主口径 = 总资产（含现金，剔除保险）
+    res.period = perf.period;
+    res.period.dividends = sum(st.flows.filter(function (f) {
+      if (!(f.note && f.note.indexOf('分红') === 0 && f.date > perf.period.start && f.date <= latest.date)) return false;
+      var h = byId[f.holdingId]; return h && keepCore(h);
+    }), function (f) { return num(f.amount) * rate((byId[f.holdingId] || {}).ccy); });
+    res.invested = perf.invested;
+    res.withdrawn = perf.withdrawn;
+    res.cumProfit = perf.cumProfit;
+    res.cumRet = perf.cumRet;
+    res.days = perf.days;
+    res.xirr = perf.xirr;
+    res.twr = perf.twr;
+    res.twrDays = perf.twrDays;
+    res.twrAnnual = perf.twrAnnual;
+    res.investXirr = perfInvest.xirr;
+    res.investTwrAnnual = perfInvest.twrAnnual;
 
     // 每个持仓的成本（资产页显示累计盈亏用）
+    var fi2 = firstIndexMap(snaps);
     st.holdings.forEach(function (h) {
-      var k = fi[h.id];
+      var k = fi2[h.id];
       if (k == null) return;
       var base = h.cost > 0 ? h.cost : num(snaps[k].items[h.id]);
       res.positions.forEach(function (p) { if (p.h.id === h.id) p.cost = toCNY(base, h); });
     });
-
-    if (bIdx >= 0) {
-      // 从收益起点开始：起点市值视为投入，之前的数据不参与收益
-      invested = snapTotal(snaps[bIdx]);
-      firstDate = snaps[bIdx].date;
-      cfs.push({ date: firstDate, amount: -invested });
-      st.flows.forEach(function (f) {
-        if (!(f.date > firstDate && f.date <= latest.date)) return;
-        var h = byId[f.holdingId];
-        if (!h) return;
-        var a = num(f.amount) * rate(h.ccy);
-        if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
-        else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
-      });
-    } else {
-      st.holdings.forEach(function (h) {
-        var k = fi[h.id];
-        if (k == null) return;
-        var base = h.cost > 0 ? h.cost : num(snaps[k].items[h.id]);
-        var bd = (h.cost > 0 && h.costDate) ? h.costDate : snaps[k].date;
-        invested += toCNY(base, h);
-        cfs.push({ date: bd, amount: -toCNY(base, h) });
-      });
-      st.flows.forEach(function (f) {
-        if (!(f.date <= latest.date)) return;
-        var h = byId[f.holdingId];
-        if (!h) return;
-        var a = num(f.amount) * rate(h.ccy);
-        if (f.kind === 'in') { invested += a; cfs.push({ date: f.date, amount: -a }); }
-        else { withdrawn += a; cfs.push({ date: f.date, amount: a }); }
-      });
-      firstDate = cfs.reduce(function (a, c) { return c.date < a ? c.date : a; }, cfs[0].date);
-    }
-
-    cfs.push({ date: latest.date, amount: res.total });
-    res.invested = invested;
-    res.withdrawn = withdrawn;
-    res.cumProfit = res.total + withdrawn - invested;
-    res.cumRet = invested > 0 ? res.cumProfit / invested : null;
-
-    res.days = C.daysBetween(firstDate, latest.date);
-    res.xirr = res.days > 0 ? C.xirr(cfs) : null;
-
-    // TWR（从收益起点之后开始）
-    var rs = [];
-    for (var j = (bIdx >= 0 ? bIdx + 1 : 1); j <= idx; j++) {
-      var d0 = snaps[j - 1].date, d1 = snaps[j].date;
-      var b = snapTotal(snaps[j - 1]), e = snapTotal(snaps[j]);
-      var fl = periodFlows(d0, d1, byId).concat(injectionsFor(j, snaps, d0, d1));
-      rs.push(C.periodReturn({ beginMV: b, endMV: e, start: d0, end: d1, flows: fl }));
-    }
-    res.twr = C.linkReturns(rs);
-    res.twrDays = C.daysBetween(bIdx >= 0 ? snaps[bIdx].date : snaps[0].date, latest.date);
-    res.twrAnnual = C.annualize(res.twr, res.twrDays);
 
     // 历史序列
     res.series = snaps.slice(0, idx + 1).map(function (s, i) {
@@ -718,7 +789,7 @@
         '<div class="hero-grid">' +
           '<div><b class="' + cls(a.cumProfit) + '">' + moneySigned(a.cumProfit) + '</b><span>累计收益</span></div>' +
           '<div><b>' + pct(a.xirr) + '</b><span>累计年化</span></div>' +
-          '<div><b>' + pct(a.twrAnnual) + '</b><span>时间加权</span></div>' +
+          '<div><b>' + pct(a.investXirr) + '</b><span>投资年化</span></div>' +
         '</div>' +
       '</section>' +
 
@@ -806,6 +877,27 @@
           '<button class="ghost" data-act="import-sheet">⇪ 批量导入</button>' +
         '</div>' +
       '</div>' +
+      (function () {
+        var cf = S.st.cashflow || { months: [], items: [] };
+        var curYM = todayISO().slice(0, 7);
+        var rec = cf.months.filter(function (m) { return m.month === curYM; })[0] ||
+          cf.months.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1; })[0];
+        var ysum = 0, yexp = 0;
+        cf.months.filter(function (m) { return m.month.slice(0, 4) === curYM.slice(0, 4); }).forEach(function (m) { ysum += num(m.income); yexp += num(m.expense); });
+        return '<div class="card span2"><div class="card-head"><h2>家庭收支</h2>' +
+          '<button class="link" data-act="goto" data-view="cashflow">全部 ›</button></div>' +
+          (rec
+            ? '<div class="legend">' +
+              '<div class="legend-row"><span></span><span class="lg-name">' + rec.month + ' 收入</span><span class="v">' + money(rec.income) + '</span><span class="p"></span></div>' +
+              '<div class="legend-row"><span></span><span class="lg-name">' + rec.month + ' 支出</span><span class="v">' + money(rec.expense) + '</span><span class="p"></span></div>' +
+              '<div class="legend-row"><span></span><span class="lg-name">结余</span><span class="v ' + cls(num(rec.income) - num(rec.expense)) + '">' + moneySigned(num(rec.income) - num(rec.expense)) + '</span><span class="p">' + (num(rec.income) > 0 ? pct((num(rec.income) - num(rec.expense)) / num(rec.income)) : '—') + '</span></div>' +
+              '</div>'
+            : '<p class="small muted" style="margin:0 0 10px">还没有收支记录。每月记一次「收入 + 支出」，大项单独记。</p>') +
+          '<div class="btn-row" style="margin-top:10px">' +
+            '<button class="ghost" data-act="new-month">记 ' + curYM + '</button>' +
+            '<button class="ghost" data-act="new-big">＋ 记大项</button>' +
+          '</div></div>';
+      })() +
       '<div class="card"><div class="card-head"><h2>定投计划</h2>' +
         '<button class="link" data-act="goto" data-view="assets">管理</button></div>' +
         (rules.length ? '<div class="list">' + ruleRows + '</div>'
@@ -947,6 +1039,109 @@
       '</div>';
   }
 
+  // ---------------------------------------------------------------- 家庭收支
+  function viewCashflow() {
+    var cf = S.st.cashflow || { months: [], items: [] };
+    var months = cf.months.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1; });
+    var items = cf.items.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    var catMap = {};
+    S.st.cashCategories.forEach(function (c) { catMap[c.id] = c; });
+
+    var yearSet = {};
+    months.forEach(function (m) { yearSet[m.month.slice(0, 4)] = 1; });
+    items.forEach(function (i) { yearSet[i.date.slice(0, 4)] = 1; });
+    var years = Object.keys(yearSet).sort().reverse();
+    var curYear = todayISO().slice(0, 4);
+    if (years.indexOf(curYear) < 0 && years.length) curYear = years[0];
+
+    function yearSummary(y) {
+      var ms = months.filter(function (m) { return m.month.slice(0, 4) === y; });
+      var inc = sum(ms, function (m) { return num(m.income); });
+      var exp = sum(ms, function (m) { return num(m.expense); });
+      return { income: inc, expense: exp, balance: inc - exp, count: ms.length };
+    }
+
+    var annual = years.map(function (y) {
+      var s2 = yearSummary(y);
+      return '<div class="kv"><span>' + y + ' 年（' + s2.count + ' 个月）</span>' +
+        '<b class="num">收入 ' + money(s2.income) + ' · 支出 ' + money(s2.expense) + '</b></div>' +
+        '<div class="kv"><span>结余</span><b class="num ' + cls(s2.balance) + '">' + moneySigned(s2.balance) + '　' +
+        (s2.income > 0 ? pct(s2.balance / s2.income) : '—') + '</b></div>';
+    }).join('');
+
+    var monthRows = months.map(function (m) {
+      var bal = num(m.income) - num(m.expense);
+      return '<div class="item" data-act="edit-month" data-month="' + m.month + '">' +
+        '<div class="item-main"><div class="item-name">' + m.month + '</div>' +
+        '<div class="item-meta">收入 ' + money(m.income) + ' · 支出 ' + money(m.expense) + '</div></div>' +
+        '<div><div class="item-val ' + cls(bal) + '">' + moneySigned(bal) + '</div>' +
+        '<div class="item-sub">' + (num(m.income) > 0 ? pct(bal / num(m.income)) : '—') + '</div></div>' +
+        '<span class="item-chev">›</span></div>';
+    }).join('');
+
+    var bigRows = items.slice(0, 60).map(function (it) {
+      var c = catMap[it.categoryId] || { name: '其他', color: '#ccc' };
+      return '<div class="item" data-act="edit-big" data-id="' + it.id + '">' +
+        '<span class="dot" style="background:' + c.color + '"></span>' +
+        '<div class="item-main"><div class="item-name">' + esc(c.name) + '</div>' +
+        '<div class="item-meta">' + it.date + (it.note ? ' · ' + esc(it.note) : '') + '</div></div>' +
+        '<div class="item-val">' + money(it.amount) + '</div>' +
+        '<span class="item-chev">›</span></div>';
+    }).join('');
+
+    var catTotals = {};
+    items.filter(function (it) { return it.date.slice(0, 4) === curYear; }).forEach(function (it) {
+      catTotals[it.categoryId] = (catTotals[it.categoryId] || 0) + num(it.amount);
+    });
+    var catKeys = Object.keys(catTotals).sort(function (a, b) { return catTotals[b] - catTotals[a]; });
+    var catMax = catKeys.length ? catTotals[catKeys[0]] : 0;
+    var catBars = catKeys.map(function (id) {
+      var c = catMap[id] || { name: '其他', color: '#ccc' };
+      return '<div class="bar-row"><span>' + esc(c.name) + '</span>' +
+        '<span class="bar-track"><span class="bar-fill" style="width:' + (catMax ? (catTotals[id] / catMax * 100).toFixed(1) : 0) + '%;background:' + c.color + '"></span></span>' +
+        '<span class="p">' + money(catTotals[id]) + '</span></div>';
+    }).join('');
+
+    // 年度对账：工资结余 vs 净投入
+    var y = curYear;
+    var yMonths = months.filter(function (m) { return m.month.slice(0, 4) === y; });
+    var ySum = yearSummary(y);
+    var byId2 = holdingsById();
+    var netInvest = sum(S.st.flows.filter(function (f) {
+      return f.date.slice(0, 4) === y && f.date <= todayISO();
+    }), function (f) {
+      var h = byId2[f.holdingId];
+      return (f.kind === 'in' ? 1 : -1) * num(f.amount) * rate(h ? h.ccy : 'CNY');
+    });
+    var gap = ySum.balance - netInvest;
+    var reconcile = (yMonths.length
+      ? '<section class="card"><div class="card-head"><h2>' + y + ' 年对账</h2></div>' +
+        '<div class="kv"><span>工资结余（已记月份）</span><b class="num">' + moneySigned(ySum.balance) + '</b></div>' +
+        '<div class="kv"><span>同期净投入（基金/股票/保险）</span><b class="num ' + cls(netInvest) + '">' + moneySigned(netInvest) + '</b></div>' +
+        '<div class="kv"><span>差额</span><b class="num ' + cls(gap) + '">' + moneySigned(gap) + '</b></div>' +
+        '<p class="small faint" style="margin:8px 0 0">差额 = 没投出去、留在现金里的钱，或还没记上的收支。</p></section>'
+      : '');
+
+    return '<div class="page grid">' +
+      '<div class="top"><button class="link" data-act="goto" data-view="record">‹ 记账</button>' +
+        '<div class="top-actions">' +
+          '<button class="top-add" data-act="cash-cats">分类</button>' +
+          '<button class="top-add solid" data-act="new-big">＋ 大项</button>' +
+        '</div></div>' +
+      '<h1 class="page-title" style="margin:0 0 12px">家庭收支<small>只记全月收支 + 大项</small></h1>' +
+      '<div class="chips span2" style="margin-bottom:12px">' +
+        '<button class="chip-mini" data-act="new-month">记本月收支</button>' +
+      '</div>' +
+      (years.length ? '<section class="card span2"><div class="card-head"><h2>年度汇总</h2></div>' + annual + '</section>'
+        : '<div class="card empty"><div class="empty-icon">🧾</div><h3>还没有收支记录</h3><p>每月记一次总收入、总支出；大项（≥ ' + money(S.st.settings.bigThreshold) + '）单独记。</p><button class="primary" data-act="new-month">记本月收支</button></div>') +
+      (monthRows ? '<section class="card span2"><div class="card-head"><h2>月度明细</h2><span class="small faint">' + months.length + ' 个月</span></div><div class="list">' + monthRows + '</div></section>' : '') +
+      (catBars ? '<section class="card"><div class="card-head"><h2>' + curYear + ' 大项分类</h2></div><div class="bars">' + catBars + '</div></section>' : '') +
+      (bigRows ? '<section class="card"><div class="card-head"><h2>大项目录</h2><span class="small faint">' + items.length + ' 笔</span></div><div class="list">' + bigRows + '</div></section>' : '') +
+      reconcile +
+      '<p class="footnote">月支出填全部支出（含大项）；投资买卖、保险缴费不算支出</p>' +
+      '</div>';
+  }
+
   // ---------------------------------------------------------------- 更多
   function viewMore() {
     var fx = S.st.settings.fx;
@@ -960,6 +1155,10 @@
           var n = S.st.holdings.filter(function (h) { return !h.archived && h.groupId === g.id; }).length;
           return '<span class="chip static"><span class="dot" style="background:' + g.color + '"></span>' + esc(g.name) + ' ' + n + '</span>';
         }).join('') + '</div></section>' +
+      '<section class="card"><div class="card-head"><h2>记账</h2>' +
+        '<button class="link" data-act="cash-cats">分类</button></div>' +
+        '<div class="field" style="margin:0"><label>大项阈值（超过就提醒记大项）</label>' +
+        '<input type="text" inputmode="decimal" data-threshold value="' + num(S.st.settings.bigThreshold) + '"></div></section>' +
       '<section class="card"><div class="card-head"><h2>汇率</h2><span class="small faint">折算成人民币</span></div>' +
         '<div class="grid2">' +
           '<div class="field" style="margin:0"><label>1 美元 = ? 元</label><input type="text" inputmode="decimal" data-fx="USD" value="' + fx.USD + '"></div>' +
@@ -1390,7 +1589,7 @@
   function viewPnl() {
     var a = analyze(S.reportId);
     if (a.empty || !a.latest) return '<div class="page"><h1 class="page-title">没有数据</h1></div>';
-    var rows = a.positions.slice();
+    var rows = a.positions.filter(function (p) { return !p.isInsurance; });
     if (S.pnlSort === 'pct') {
       rows.sort(function (x, y) {
         var rx = x.ret == null ? -Infinity : x.ret;
@@ -1430,7 +1629,8 @@
     var a = analyze(S.reportId);
     if (a.empty || !a.latest) return '<div class="page"><h1 class="page-title">没有数据</h1></div>';
     var p = a.period;
-    var rows = a.positions.slice().sort(function (x, y) { return y.profit - x.profit; });
+    var perfPos = a.positions.filter(function (p) { return !p.isInsurance; });
+    var rows = perfPos.slice().sort(function (x, y) { return y.profit - x.profit; });
     var up = rows.filter(function (r) { return r.profit > 0; }).slice(0, 3);
     var down = rows.filter(function (r) { return r.profit < 0; }).slice(-2).reverse();
     var top = up.concat(down);
@@ -1462,12 +1662,13 @@
       '</div></section>' +
       (p.dividends > 0 ? '<div class="card tight"><span class="muted">本期已识别分红并记入流水</span><b class="pos">¥' + fmtNum(p.dividends) + '</b></div>' : '') +
       '<section class="card"><div class="card-head"><h2>这期谁在赚 / 谁在拖</h2>' +
-        '<button class="link" data-act="open-pnl">查看全部 ' + a.positions.length + ' 只 ›</button></div>' +
+        '<button class="link" data-act="open-pnl">查看全部 ' + perfPos.length + ' 只 ›</button></div>' +
         (top.length ? '<div class="list">' + list + '</div>' : '<p class="small muted">本期没有盈亏</p>') + '</section>' +
       '<section class="card"><div class="card-head"><h2>本期变化</h2><span class="small faint">钱从哪来、到哪去</span></div>' +
-        '<div class="kv"><span>期初资产</span><b class="num">' + fmtNum(p.beginMV) + '</b></div>' +
-        '<div class="kv"><span>期间净投入</span><b class="num ' + (p.netCF >= 0 ? 'pos' : 'neg') + '">' + moneySigned(p.netCF) + '</b></div>' +
-        '<div class="kv"><span>投资收益</span><b class="num ' + cls(p.profit) + '">' + moneySigned(p.profit) + '</b></div>' +
+        '<div class="kv"><span>期初资产</span><b class="num">' + fmtNum(p.beginMV + a.insurance.begin) + '</b></div>' +
+        '<div class="kv"><span>期间净投入</span><b class="num ' + (p.netCF + a.insurance.flows >= 0 ? 'pos' : 'neg') + '">' + moneySigned(p.netCF + a.insurance.flows) + '</b></div>' +
+        '<div class="kv"><span>投资收益<span class="tiny muted">（不含保险）</span></span><b class="num ' + cls(p.profit) + '">' + moneySigned(p.profit) + '</b></div>' +
+        ((a.insurance.total > 0 || a.insurance.change !== 0) ? '<div class="kv"><span>保险估值变动<span class="tiny muted">（不计收益）</span></span><b class="num">' + moneySigned(a.insurance.change) + '</b></div>' : '') +
         '<div class="kv"><span>期末资产</span><b class="num">' + fmtNum(a.total) + '</b></div>' +
       '</section>' +
       '<section class="card"><div class="card-head"><h2>分组变化</h2><span class="small faint">较上期</span></div><div class="legend">' + groupRows + '</div></section>' +
@@ -1475,7 +1676,9 @@
         '<div class="legend">' +
         '<div class="legend-row"><span></span><span class="lg-name">' + (a.baseline ? '起点以来投入' : '累计投入') + '</span><span class="v">' + fmtNum(a.invested) + '</span><span class="p"></span></div>' +
         '<div class="legend-row"><span></span><span class="lg-name">累计收益</span><span class="v ' + cls(a.cumProfit) + '">' + moneySigned(a.cumProfit) + '</span><span class="p">' + pct(a.cumRet) + '</span></div>' +
-        '<div class="legend-row"><span></span><span class="lg-name">年化（XIRR）</span><span class="v">' + pct(a.xirr) + '</span><span class="p"></span></div>' +
+        '<div class="legend-row"><span></span><span class="lg-name">年化（总资产）</span><span class="v">' + pct(a.xirr) + '</span><span class="p"></span></div>' +
+        '<div class="legend-row"><span></span><span class="lg-name">年化（投资）</span><span class="v">' + pct(a.investXirr) + '</span><span class="p"></span></div>' +
+        '<div class="legend-row"><span></span><span class="lg-name">时间加权</span><span class="v">' + pct(a.twrAnnual) + '</span><span class="p"></span></div>' +
         '<div class="legend-row"><span></span><span class="lg-name">收益起点</span><span class="v">' + (a.baseline ? a.baseline.date : '建账以来') + '</span><span class="p"></span></div>' +
         '</div></section>' +
       '<div style="height:8px"></div>' +
@@ -1489,6 +1692,79 @@
         ? '<button class="link-line" data-act="clear-baseline">这期是收益起点 · 取消设置</button>'
         : '<button class="link-line" data-act="set-baseline" data-id="' + a.latest.id + '">把这期设为收益起点（之前的调整不计入收益）</button>') +
       '</div></div>';
+  }
+
+  // ---------------------------------------------------------------- 收支面板
+  var CASH_COLORS = ['#E17055', '#F39C12', '#8E44AD', '#16A085', '#2980B9', '#2C3E50', '#D35400', '#C0392B', '#6C5CE7', '#95A5A6'];
+
+  function monthSheet(month) {
+    var m = month || todayISO().slice(0, 7);
+    var rec = S.st.cashflow.months.filter(function (x) { return x.month === m; })[0];
+    openSheet(
+      '<h3>记收支</h3>' +
+      '<p class="small muted" style="margin:-6px 0 12px">只填两个数：这个月到手多少钱、花了多少钱。大项包含在支出里。</p>' +
+      '<div class="field"><label>月份</label><input id="cf-month" type="month" value="' + m + '"></div>' +
+      '<div class="grid2">' +
+        '<div class="field"><label>月收入（到手）</label><input id="cf-income" type="text" inputmode="decimal" value="' + (rec ? rec.income : '') + '" placeholder="0"></div>' +
+        '<div class="field"><label>月支出（全部）</label><input id="cf-expense" type="text" inputmode="decimal" value="' + (rec ? rec.expense : '') + '" placeholder="0"></div>' +
+      '</div>' +
+      '<div class="field"><label>备注（可选）</label><input id="cf-note" type="text" value="' + (rec ? esc(rec.note || '') : '') + '"></div>' +
+      '<button class="primary" data-act="save-month">保存</button>' +
+      (rec ? '<div style="height:10px"></div><button class="ghost danger" style="width:100%" data-act="del-month" data-month="' + m + '">删除这个月</button>' : '') +
+      '<p class="footnote">投资买卖、保险缴费不算支出，别算进来</p>'
+    );
+  }
+
+  function bigSheet(id) {
+    var it = id ? S.st.cashflow.items.filter(function (x) { return x.id === id; })[0] : null;
+    var opts = S.st.cashCategories.map(function (c) {
+      return '<option value="' + c.id + '"' + (it && it.categoryId === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+    }).join('') + '<option value="__new">＋ 新建分类…</option>';
+    openSheet(
+      '<h3>' + (it ? '修改大项' : '记一笔大项') + '</h3>' +
+      '<div class="grid2">' +
+        '<div class="field"><label>日期</label><input id="bg-date" type="date" value="' + (it ? it.date : todayISO()) + '"></div>' +
+        '<div class="field"><label>金额</label><input id="bg-amount" type="text" inputmode="decimal" value="' + (it ? it.amount : '') + '" placeholder="0"></div>' +
+      '</div>' +
+      '<div class="field"><label>分类</label><select id="bg-cat">' + opts + '</select></div>' +
+      '<div class="field" id="bg-newcat" style="display:none"><label>新分类名称</label>' +
+        '<div class="grid2" style="grid-template-columns:1fr auto"><input id="bg-newcat-name" type="text" placeholder="如：宠物">' +
+        '<button class="ghost" data-act="add-big-cat" style="padding:11px 14px">添加</button></div></div>' +
+      '<div class="field"><label>备注（可选）</label><input id="bg-note" type="text" value="' + (it ? esc(it.note || '') : '') + '"></div>' +
+      '<button class="primary" data-act="save-big" data-id="' + (it ? it.id : '') + '">' + (it ? '保存修改' : '保存') + '</button>' +
+      (it ? '<div style="height:10px"></div><button class="ghost danger" style="width:100%" data-act="del-big" data-id="' + it.id + '">删除这笔</button>' : '') +
+      '<p class="footnote">大项只记支出；单笔超过 ' + money(S.st.settings.bigThreshold) + ' 会提醒你</p>'
+    );
+  }
+
+  function cashCatsSheet() {
+    var rows = S.st.cashCategories.map(function (c) {
+      var n = S.st.cashflow.items.filter(function (x) { return x.categoryId === c.id; }).length;
+      return '<div class="item"><span class="dot" style="background:' + c.color + '"></span>' +
+        '<div class="item-main"><div class="item-name">' + esc(c.name) + '</div>' +
+        '<div class="item-meta">' + n + ' 笔</div></div>' +
+        '<button class="link" data-act="edit-cash-cat" data-id="' + c.id + '">改名</button></div>';
+    }).join('');
+    openSheet(
+      '<h3>大项分类</h3>' +
+      '<p class="small muted" style="margin:-6px 0 12px">这些分类只用于大项（支出）。</p>' +
+      '<div class="list">' + rows + '</div>' +
+      '<div style="height:12px"></div>' +
+      '<div class="field"><label>新分类名称</label><input id="cc-name" type="text" placeholder="如：宠物"></div>' +
+      '<button class="primary" data-act="add-cash-cat">添加分类</button>'
+    );
+  }
+
+  function cashCatEditSheet(id) {
+    var c = S.st.cashCategories.filter(function (x) { return x.id === id; })[0];
+    if (!c) return;
+    openSheet(
+      '<h3>编辑分类</h3>' +
+      '<div class="field"><label>名称</label><input id="ce-name" type="text" value="' + esc(c.name) + '"></div>' +
+      '<button class="primary" data-act="save-cash-cat" data-id="' + id + '">保存</button>' +
+      '<div style="height:10px"></div>' +
+      '<button class="ghost danger" style="width:100%" data-act="del-cash-cat" data-id="' + id + '">删除分类</button>'
+    );
   }
 
   // ---------------------------------------------------------------- Sheet
@@ -1964,6 +2240,7 @@
     if (v === 'flows') return viewFlows();
     if (v === 'more') return viewMore();
     if (v === 'pnl') return viewPnl();
+    if (v === 'cashflow') return viewCashflow();
     if (v === 'log') return viewLog();
     return viewOverview();
   }
@@ -2136,6 +2413,107 @@
         if (target && target.auto) { S.st.skipped = S.st.skipped || []; S.st.skipped.push(target.id); }
         S.st.flows = S.st.flows.filter(function (x) { return x.id !== el.dataset.id; });
         addLog('删除流水 ' + (target ? target.date : ''));
+        save(); closeSheet(); render();
+      }
+      return;
+    }
+    if (act === 'new-month') { monthSheet(todayISO().slice(0, 7)); return; }
+    if (act === 'edit-month') { monthSheet(el.dataset.month); return; }
+    if (act === 'save-month') {
+      var ym = document.getElementById('cf-month').value;
+      if (!/^\d{4}-\d{2}$/.test(ym)) { toast('选一下月份'); return; }
+      var inc = num(document.getElementById('cf-income').value);
+      var exp = num(document.getElementById('cf-expense').value);
+      if (!(inc > 0) && !(exp > 0)) { toast('至少填一个数'); return; }
+      var note = document.getElementById('cf-note').value.trim();
+      var rec = S.st.cashflow.months.filter(function (x) { return x.month === ym; })[0];
+      if (rec) { rec.income = inc; rec.expense = exp; rec.note = note; rec.updatedAt = nowISO(); }
+      else S.st.cashflow.months.push({ month: ym, income: inc, expense: exp, note: note, updatedAt: nowISO() });
+      addLog('记收支 ' + ym);
+      save(); closeSheet(); toast('已保存'); render();
+      return;
+    }
+    if (act === 'del-month') {
+      if (confirm('删除这个月的收支记录？')) {
+        S.st.cashflow.months = S.st.cashflow.months.filter(function (x) { return x.month !== el.dataset.month; });
+        addLog('删除收支 ' + el.dataset.month);
+        save(); closeSheet(); render(); toast('已删除');
+      }
+      return;
+    }
+    if (act === 'new-big') { bigSheet(null); return; }
+    if (act === 'edit-big') { bigSheet(el.dataset.id); return; }
+    if (act === 'save-big') {
+      var bdate = document.getElementById('bg-date').value || todayISO();
+      var bamt = num(document.getElementById('bg-amount').value);
+      var bcat = document.getElementById('bg-cat').value;
+      if (!(bamt > 0)) { toast('填一下金额'); return; }
+      if (bcat === '__new') { toast('先选一个分类'); return; }
+      var bnote = document.getElementById('bg-note').value.trim();
+      var bid = el.dataset.id;
+      if (bid) {
+        var bi = S.st.cashflow.items.filter(function (x) { return x.id === bid; })[0];
+        if (bi) { bi.date = bdate; bi.amount = bamt; bi.categoryId = bcat; bi.note = bnote; }
+      } else {
+        S.st.cashflow.items.push({ id: uid(), date: bdate, amount: bamt, categoryId: bcat, note: bnote, createdAt: nowISO() });
+      }
+      addLog('记大项 ' + bdate + ' ¥' + fmtNum(bamt));
+      save(); closeSheet(); toast('已保存'); render();
+      return;
+    }
+    if (act === 'del-big') {
+      if (confirm('删除这笔大项？')) {
+        S.st.cashflow.items = S.st.cashflow.items.filter(function (x) { return x.id !== el.dataset.id; });
+        addLog('删除大项');
+        save(); closeSheet(); render(); toast('已删除');
+      }
+      return;
+    }
+    if (act === 'add-big-cat') {
+      var nm = document.getElementById('bg-newcat-name').value.trim();
+      if (!nm) { toast('填个分类名'); return; }
+      if (S.st.cashCategories.some(function (c) { return c.name === nm; })) { toast('这个分类已经有了'); return; }
+      var nc = { id: 'c_' + uid(), name: nm, color: CASH_COLORS[S.st.cashCategories.length % CASH_COLORS.length] };
+      S.st.cashCategories.push(nc);
+      save();
+      var sel = document.getElementById('bg-cat');
+      sel.innerHTML = S.st.cashCategories.map(function (c) {
+        return '<option value="' + c.id + '">' + esc(c.name) + '</option>';
+      }).join('') + '<option value="__new">＋ 新建分类…</option>';
+      sel.value = nc.id;
+      document.getElementById('bg-newcat').style.display = 'none';
+      toast('已添加分类');
+      return;
+    }
+    if (act === 'cash-cats') { cashCatsSheet(); return; }
+    if (act === 'edit-cash-cat') { cashCatEditSheet(el.dataset.id); return; }
+    if (act === 'add-cash-cat') {
+      var cnm = document.getElementById('cc-name').value.trim();
+      if (!cnm) { toast('填个分类名'); return; }
+      if (S.st.cashCategories.some(function (c) { return c.name === cnm; })) { toast('这个分类已经有了'); return; }
+      S.st.cashCategories.push({ id: 'c_' + uid(), name: cnm, color: CASH_COLORS[S.st.cashCategories.length % CASH_COLORS.length] });
+      addLog('新增大项分类 ' + cnm);
+      save(); closeSheet(); render(); cashCatsSheet();
+      return;
+    }
+    if (act === 'save-cash-cat') {
+      var cc = S.st.cashCategories.filter(function (x) { return x.id === el.dataset.id; })[0];
+      if (cc) {
+        var cnn = document.getElementById('ce-name').value.trim();
+        if (!cnn) { toast('填个名字'); return; }
+        cc.name = cnn;
+        addLog('修改大项分类 ' + cnn);
+        save(); closeSheet(); render();
+      }
+      return;
+    }
+    if (act === 'del-cash-cat') {
+      var used = S.st.cashflow.items.filter(function (x) { return x.categoryId === el.dataset.id; }).length;
+      if (used) { toast('有 ' + used + ' 笔大项在用这个分类，先改掉再用'); return; }
+      if (S.st.cashCategories.length <= 1) { toast('至少留一个分类'); return; }
+      if (confirm('删除这个分类？')) {
+        S.st.cashCategories = S.st.cashCategories.filter(function (x) { return x.id !== el.dataset.id; });
+        addLog('删除大项分类');
         save(); closeSheet(); render();
       }
       return;
@@ -2377,17 +2755,30 @@
         { id: 'h6', name: '腾讯控股', type: 'hk', code: '00700', accountId: 'a3', groupId: 'g_os_eq', ccy: 'HKD', cost: 52000, costDate: '2024-04-01', archived: false, units: 200, price: 351.6 },
         { id: 'h7', name: 'QQQ 纳指100ETF', type: 'us', code: 'QQQ', accountId: 'a3', groupId: 'g_os_eq', ccy: 'USD', cost: 12000, costDate: '2024-05-01', archived: false, units: 40, price: 640.57 },
         { id: 'h8', name: '积存金', type: 'gold', code: '', accountId: 'a4', groupId: 'g_gold', ccy: 'CNY', cost: 8500, costDate: '2024-06-01', archived: false, units: 12.5, price: 796.85 },
-        { id: 'h9', name: '环球股票基金', type: 'fund', code: '', accountId: 'a5', groupId: 'g_os_eq', ccy: 'CNY', cost: 50000, costDate: '2023-11-20', archived: false }
+        { id: 'h9', name: '环球股票基金', type: 'fund', code: '', accountId: 'a5', groupId: 'g_os_eq', ccy: 'CNY', cost: 50000, costDate: '2023-11-20', archived: false },
+        { id: 'h10', name: '香港储蓄险', type: 'insurance', code: '', accountId: 'a5', groupId: 'g_ins', ccy: 'USD', cost: 30000, costDate: '2024-01-15', archived: false }
       ],
       rules: [
         { id: 'r1', holdingId: 'h1', amount: 500, freq: 'weekly', day: 3, start: '2026-01-05', active: true },
         { id: 'r2', holdingId: 'h3', amount: 300, freq: 'daily', day: 0, start: '2026-10-01', active: true }
       ],
       flows: [], skipped: [],
+      cashflow: {
+        months: [
+          { month: '2026-10', income: 58000, expense: 32000, note: '' },
+          { month: '2026-11', income: 58000, expense: 35000, note: '' },
+          { month: '2026-12', income: 60000, expense: 30000, note: '年终奖预发' }
+        ],
+        items: [
+          { id: 'b1', date: '2026-11-08', amount: 18000, categoryId: 'c_home', note: '换空调' },
+          { id: 'b2', date: '2026-10-20', amount: 12000, categoryId: 'c_travel', note: '三亚' },
+          { id: 'b3', date: '2026-12-05', amount: 8000, categoryId: 'c_gift', note: '婚礼礼金' }
+        ]
+      },
       log: [{ t: nowISO(), text: '载入 v3 演示数据' }],
       snapshots: [
-        { id: 's1', date: '2026-06-30', items: { h1: 52000, h2: 61500, h3: 31500, h4: 20300, h5: 150000, h6: 68000, h7: 24000, h8: 9750, h9: 54000 }, prices: { h5: { price: 1500 }, h6: { price: 340 }, h7: { price: 600 }, h8: { price: 780 } }, nav: {} },
-        { id: 's2', date: '2026-09-30', items: { h1: 55000, h2: 62000, h3: 30000, h4: 20400, h5: 154546, h6: 70320, h7: 25622.8, h8: 9960.6, h9: 56000 }, prices: { h5: { price: 1545.46 }, h6: { price: 351.6 }, h7: { price: 640.57 }, h8: { price: 796.85 } }, nav: {} }
+        { id: 's1', date: '2026-06-30', items: { h1: 52000, h2: 61500, h3: 31500, h4: 20300, h5: 150000, h6: 68000, h7: 24000, h8: 9750, h9: 54000, h10: 30000 }, prices: { h5: { price: 1500 }, h6: { price: 340 }, h7: { price: 600 }, h8: { price: 780 } }, nav: {} },
+        { id: 's2', date: '2026-09-30', items: { h1: 55000, h2: 62000, h3: 30000, h4: 20400, h5: 154546, h6: 70320, h7: 25622.8, h8: 9960.6, h9: 56000, h10: 30000 }, prices: { h5: { price: 1545.46 }, h6: { price: 351.6 }, h7: { price: 640.57 }, h8: { price: 796.85 } }, nav: {} }
       ]
     };
     return normalize(st);
@@ -2491,6 +2882,14 @@
         e.target.value = '';
       }
       if (e.target.id === 'f-type') syncHoldingType(true);
+      if (e.target.id === 'bg-cat') {
+        var nw = document.getElementById('bg-newcat');
+        if (nw) nw.style.display = e.target.value === '__new' ? '' : 'none';
+      }
+      if (e.target.hasAttribute && e.target.hasAttribute('data-threshold')) {
+        S.st.settings.bigThreshold = num(e.target.value) || 5000;
+        save();
+      }
       if (e.target.id === 'fl-account') { fillFlowHoldings(e.target.value, null); syncFlowPrice(); }
       if (e.target.id === 'fl-holding') syncFlowPrice();
       if (e.target.id === 'f-rule-freq') {
